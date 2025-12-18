@@ -55,13 +55,19 @@ Note: NAV-TIMEGPS provides sub-ms precision via `fTOW`; NAV-CLOCK's `iTOW` is ms
 
 The receiver occasionally applies ±1 ms steps to keep `clkBias` bounded. These show up as:
 - Discontinuities in `rcvTow` or `gpsTow + clkBias`
-- The "clock reset" flag in RXM-RAWX (`recStat` bit 1)
+- Potentially a "clock reset" flag in RXM-RAWX (`recStat`, per u-blox docs; bit 1). Note: in the current example logs here `recStat` is always `1` (bit 0 set, bit 1 never set), even when a clear 1 ms step is visible in `rcvTow`, so reset detection must not rely on `recStat` alone.
 
-Strategy: `parse_ubx` returns both:
-1. `list[NavEpoch]` — each with `rawx_count` (number of RXM-RAWX packets preceding it)
-2. `list[int]` — indices of RXM-RAWX packets with the clock reset flag set
+Strategy: detect and record reset instants, then avoid interpolating/propagating across them.
 
-When interpolating for RINEX epoch N, check if any reset index falls between the bracketing NavEpochs' `rawx_count` values. If so, use the nearest NavEpoch without interpolating across the reset.
+- Detect resets using RXM-RAWX `recStat` if available, and/or by detecting ≈±1 ms discontinuities in the derived `t_R(nav) = gpsTow + clkBias` sequence (or in `clkBias` itself).
+- Represent resets as a list of receiver-time instants `reset_tR` (seconds-of-week in `t_R`) at which a ±1 ms step occurred.
+
+During interpolation for a given measurement time, explicitly check whether the candidate interval crosses any `reset_tR`. This keeps the algorithm time-based (using `t_R`) and avoids pre-splitting into segments.
+
+Warnings / observability:
+- If a ≈±1 ms discontinuity is detected but RXM-RAWX `recStat` does not indicate a reset at (or near) the same time, print a warning to stderr (this is the expected behavior with the current logs).
+- If RXM-RAWX `recStat` indicates a reset, also print a warning to stderr (we do not yet have confirmed examples of what the receiver does to other timing fields across a reset).
+- In both cases, treat it as a discontinuity boundary: add it to `reset_tR` and do not use bracketing samples that span it for two-sample interpolation.
 
 ### 4. Process RINEX .obs (Two-Pass)
 
@@ -84,20 +90,45 @@ RINEX epoch line format:
 ```
 where SS.SSSSSSS is seconds with sub-second precision.
 
+RINEX rewrite correctness / conformance requirements:
+- Preserve the exact RINEX “shape”: fixed-width fields, spacing, and all trailing fields on `>` lines (event flag, number of sats, any additional fields).
+- Only change the timestamp fields; leave observation records untouched.
+- Handle rounding/carry correctly (e.g., seconds rounding to `60.0000000` must roll over to the next minute/hour/day).
+
 ### 5. Match and Interpolate clkBias to Measurement Epochs
 
-For each RINEX epoch (0-indexed as N):
-1. Find the NavEpoch with `rawx_count` closest to N (or bracketing NavEpochs for interpolation)
-2. Check if any value in `reset_indices` falls between the NavEpoch's `rawx_count` and N
-   - If a reset crosses the interval, use the nearest NavEpoch without interpolation
-   - Otherwise, interpolate using `clkDrift`:
+For each RINEX epoch time `t_R(meas)` (from the existing `>` line):
+
+1) Find the nearest **preceding** nav sample `(t_prev, b_prev, d_prev)` with `t_prev ≤ t_R(meas)`.
+2) Find the nearest **following** nav sample `(t_next, b_next, d_next)` with `t_next ≥ t_R(meas)`.
+3) Determine whether each candidate is usable without crossing a reset:
+   - `prev_ok`: no `reset_tR` lies in `(t_prev, t_R(meas)]`
+   - `next_ok`: no `reset_tR` lies in `[t_R(meas), t_next)`
+
+4) If both samples are usable and the bracketing interval does not span a reset, do **two-sample interpolation** (preferred):
+   ```
+   clkBias(meas) = b_prev + (b_next - b_prev) * (t_R(meas) - t_prev) / (t_next - t_prev)
+   ```
+
+5) Otherwise, use **one-sample propagation using clkDrift** (forward or backward in time):
+   - If `prev_ok`, propagate forward from the preceding sample:
      ```
-     clkBias(meas) = clkBias(nav) + clkDrift * (t_R(meas) - t_R(nav))
+     clkBias(meas) = b_prev + d_prev * (t_R(meas) - t_prev)
      ```
-3. Compute corrected timestamp:
+   - Else if `next_ok`, propagate backward from the following sample:
+     ```
+     clkBias(meas) = b_next + d_next * (t_R(meas) - t_next)
+     ```
+   - Else: no safe correction is available (warn / pass through / fail, per policy).
+
+6) Compute corrected timestamp:
    ```
    t_G_est(meas) = t_R(meas) - clkBias(meas)
    ```
+
+Notes:
+- This hybrid approach uses two samples whenever possible, but falls back to `clkDrift` specifically to avoid interpolating across 1 ms reset steps.
+- You can still use `clkDrift` for extrapolation at the ends even without resets (e.g., first/last few epochs), but it should be a fallback rather than the default when two bracketing samples exist.
 
 ### 6. Write Corrected RINEX
 
@@ -115,7 +146,6 @@ class NavEpoch:
     gpsTow: float         # iTOW/1000 + fTOW/1e9 (seconds)
     clkBias: float        # seconds
     clkDrift: float       # s/s
-    rawx_count: int       # number of RXM-RAWX packets preceding this nav epoch
 
     @property
     def t_R(self) -> float:
@@ -126,17 +156,20 @@ class NavEpoch:
 ## Program Structure (for testability)
 
 ```python
-def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[int]]:
+def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[float]]:
     """
     Ingest .ubx file, extract and combine NAV-CLOCK + NAV-TIMEGPS by iTOW.
-    Track RXM-RAWX packet count for epoch matching.
-    Return (nav_epochs, reset_indices) where reset_indices lists RXM-RAWX
-    packets with the clock reset flag set.
+    Detect clock resets.
+    Return (nav_epochs, reset_tR) where reset_tR lists receiver-time instants
+    (seconds-of-week in `t_R`) at which a ±1 ms reset occurred.
+
+    Also emit warnings to stderr when a discontinuity is detected (or a reset
+    flag is observed), since reset semantics are not yet fully characterized.
     """
 
 def fix_obs_times(
     nav_epochs: list[NavEpoch],
-    reset_indices: list[int],
+    reset_tR: list[float],
     lines: list[str],
 ) -> None:
     """
@@ -148,9 +181,9 @@ def fix_obs_times(
 def run(ubx_input: BinaryIO, obs_input: TextIO, obs_output: TextIO) -> None:
     """
     Orchestrate the workflow:
-    1. nav_epochs, reset_indices = parse_ubx(ubx_input)
+    1. nav_epochs, reset_tR = parse_ubx(ubx_input)
     2. lines = obs_input.readlines()
-    3. fix_obs_times(nav_epochs, reset_indices, lines)
+    3. fix_obs_times(nav_epochs, reset_tR, lines)
     4. obs_output.writelines(lines)
     """
 
@@ -171,11 +204,17 @@ This structure allows:
 - **Missing data**: If no clkBias data brackets a measurement epoch, emit a warning to stderr and pass through unchanged (or fail).
 - **Week rollovers**: Handle time-of-week wrapping at 604800 seconds if the dataset spans a GPS week boundary.
 - **Sub-ms precision**: Preserve full precision in output (RINEX supports 7 decimal places for seconds).
+- **Sanity checks**: if corrected epochs are non-monotonic, have implausible jumps, or cannot be corrected without spanning a reset, raise an exception (fail fast) rather than silently emitting a questionable RINEX.
 
 ## Dependencies
 
+Runtime (for end users):
 - Python standard library only (struct, sys, re, dataclasses, argparse)
 - No external UBX parsing libraries required
+
+Development (for production quality):
+- `pytest` (tests), `mypy` (typechecking), `ruff` (lint)
+- A `make check` that runs all three should be the default pre-commit/CI gate
 
 ## Command-Line Interface
 
@@ -205,6 +244,14 @@ Configure project metadata and tool settings:
 - Dev dependencies: pytest, mypy, ruff
 - mypy: strict mode enabled
 - ruff: standard linting rules
+
+Developer setup (example):
+```bash
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[dev]'
+make check
+```
 
 ### Directory Structure
 
@@ -243,25 +290,24 @@ check: lint typecheck test
 **`parse_ubx` tests**:
 - Parse single NAV-CLOCK message
 - Parse single NAV-TIMEGPS message
-- Parse RXM-RAWX and verify rawx_count tracking
-- Parse RXM-RAWX with clock reset flag and verify reset_indices
+- Parse RXM-RAWX with clock reset flag and verify reset_tR extraction
 - Pair NAV-CLOCK and NAV-TIMEGPS by iTOW
 
 **`fix_obs_times` tests** (data-driven, table-based):
 - Small synthetic inputs with known clkBias values
 - Verify epoch line correction: input time → expected output time
 - Verify TIME OF FIRST/LAST OBS header updates
-- Edge cases: clock reset between NavEpoch and measurement (no interpolation)
+- Edge cases: clock reset between bracketing NavEpochs (no two-sample interpolation; fall back to clkDrift on the same side)
 
 Example test table structure:
 ```python
-@pytest.mark.parametrize("nav_epochs,reset_indices,input_lines,expected_lines", [
+@pytest.mark.parametrize("nav_epochs,reset_tR,input_lines,expected_lines", [
     ([NavEpoch(...)], [], ["> 2024 01 01 00 00  0.008 ..."], ["> 2024 01 01 00 00  0.007 ..."]),
     # more cases...
 ])
-def test_fix_obs_times(nav_epochs, reset_indices, input_lines, expected_lines):
+def test_fix_obs_times(nav_epochs, reset_tR, input_lines, expected_lines):
     lines = input_lines.copy()
-    fix_obs_times(nav_epochs, reset_indices, lines)
+    fix_obs_times(nav_epochs, reset_tR, lines)
     assert lines == expected_lines
 ```
 
@@ -285,6 +331,8 @@ def test_fix_obs_times(nav_epochs, reset_indices, input_lines, expected_lines):
 
 - Implement `calendar_to_gps_tow(year, month, day, hour, min, sec) -> float`
 - Implement `gps_tow_to_calendar(tow, week) -> (year, month, day, hour, min, sec)`
+- Treat all RINEX times as **GPST** (per `TIME OF FIRST OBS ... GPS`); do not use Unix timestamps / UTC conversions (no leap-second handling should appear anywhere in these functions).
+- Compute week+tow directly relative to the GPS epoch (1980-01-06) so RINEX `>` times and UBX `NAV-TIMEGPS`/`NAV-CLOCK` `iTOW` live in the same coordinate system.
 - Mine existing `.obs` files and `augment_ubx.py` for reference values
 - Write unit tests with known conversions
 - Verify: `make test` passes
@@ -295,16 +343,15 @@ def test_fix_obs_times(nav_epochs, reset_indices, input_lines, expected_lines):
 - Implement UBX message parsing (sync, class, id, length, payload, checksum)
 - Extract NAV-CLOCK, NAV-TIMEGPS, RXM-RAWX fields
 - Pair NAV-CLOCK and NAV-TIMEGPS by iTOW
-- Track `rawx_count` for each NavEpoch
-- Collect `reset_indices` from RXM-RAWX clock reset flags
+- Collect `reset_tR` instants from RXM-RAWX clock reset flags (and/or detect ≈±1 ms discontinuities)
 - Write unit tests for each message type and pairing logic
 - Verify: `make test` passes
 
 ### Step 4: Implement `fix_obs_times`
 
 - Parse RINEX epoch line format
-- Match RINEX epochs to NavEpochs using `rawx_count`
-- Implement clkBias interpolation (respecting `reset_indices`)
+- Match RINEX epochs to NavEpochs using time (`t_R`)
+- Implement clkBias interpolation (reject intervals that span a reset; fall back to clkDrift propagation)
 - Correct epoch timestamps (`t_G_est = t_R - clkBias`)
 - Update `TIME OF FIRST OBS` / `TIME OF LAST OBS` header lines
 - Write data-driven unit tests with synthetic inputs
