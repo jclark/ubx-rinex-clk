@@ -9,10 +9,13 @@
 #   make f9t-aug.jsonl - Create augmented JSONL from F9T
 #   make all          - Create all files
 
-OBS_FILES=m8t.obs f9t.obs
-UBX_FILES=m8t.ubx f9t.ubx
+OBS_FILES=m8t.obs f9t.obs m8t.20251217.obs f9t.20251217.obs
+UBX_FILES=m8t.ubx f9t.ubx m8t.20251217.ubx f9t.20251217.ubx
+OBS_GZ_FILES=m8t.20251217.obs.gz f9t.20251217.obs.gz
 
 all: obs ubx
+
+obs-gz: $(OBS_GZ_FILES)
 
 obs: $(OBS_FILES)
 
@@ -20,18 +23,16 @@ ubx: $(UBX_FILES)
 
 # Extract relevant UBX packets (RXM-RAWX, NAV-CLOCK, NAV-TIMEGPS) and convert to binary
 # NAV-CLOCK may appear as "NAV-CLOCK" or "NAV-0x22" depending on decoder
-m8t.ubx: m8t.jsonl
-	jq -r 'select(.msg == "RXM-RAWX" or .msg == "NAV-CLOCK" or .msg == "NAV-0x22" or .msg == "NAV-TIMEGPS") | .bin' $< | xxd -r -p > $@
-
-f9t.ubx: f9t.jsonl
+%.ubx: %.jsonl
 	jq -r 'select(.msg == "RXM-RAWX" or .msg == "NAV-CLOCK" or .msg == "NAV-0x22" or .msg == "NAV-TIMEGPS") | .bin' $< | xxd -r -p > $@
 
 # Convert UBX to RINEX observation file
-m8t.obs: m8t.ubx
+%.obs: %.ubx
 	convbin -od -os $< -o $@
 
-f9t.obs: f9t.ubx
-	convbin -od -os $< -o $@
+# Compress observation file
+%.obs.gz: %.obs
+	gzip -c $< > $@
 
 # Create augmented JSONL files with decoded timing fields (bin field removed)
 m8t-aug.jsonl: m8t.jsonl augment_ubx.py
