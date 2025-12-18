@@ -45,13 +45,13 @@ clean:
 	rm -f m8t.ubx f9t.ubx m8t.obs f9t.obs m8t-aug.jsonl f9t-aug.jsonl
 
 lint:
-	ruff check .
+	.venv/bin/ruff check .
 
 typecheck:
-	mypy fixobstime.py
+	.venv/bin/mypy fixobstime.py pps_error.py ubxfixclk.py
 
 test:
-	python3 -m pytest tests/
+	.venv/bin/pytest tests/
 
 check: lint typecheck test
 

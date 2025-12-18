@@ -66,11 +66,15 @@ At any instant (nav / meas / PPS), the receiver’s *estimated* GPS time relates
 t_G_est = t_R - clkBias
 ```
 
-PPP provides (via `.clk`) a post-processed mapping between receiver time and **true** GPS time. The quantity we need from PPP is the receiver clock offset relative to true GPS time (here named `δ_PPP`):
+PPP provides (via `.clk`) a post-processed mapping between the **RINEX-tagged observation epoch times** and **true** GPS time. Concretely, the `.clk` records are keyed to the epoch timestamps in the input `.obs` (i.e., the *measurement epoch labels* derived from `RXM-RAWX.rcvTow`), not the PPS epoch.
+
+The quantity we need from PPP is the receiver clock offset relative to true GPS time (here named `δ_PPP`):
 
 ```
 δ_PPP(t) = t_R(t) - t_G_true(t)      (assumption A)
 ```
+
+where `t` should be understood as the RINEX observation-epoch timestamp (the same timestamps that appear in the `.clk` file). For receivers whose measurement epochs have a fixed within-second phase (e.g., F9T epochs near `…SS.008`), this phase is part of the epoch time at which `δ_PPP` is reported.
 
 If your `.clk` uses the opposite sign convention, replace `δ_PPP` by `-δ_PPP` everywhere below.
 
@@ -127,8 +131,8 @@ Procedure:
 2) Use `NAV-CLOCK` (`clkBias`, `clkDrift`) plus `NAV-TIMEGPS` epochs to interpolate `clkBias(PPS)` at the PPS instant.
 3) Convert the intended GPS second `N` into receiver time at the PPS instant:
    - since `clkBias = t_R - t_G_est`, at PPS we have `t_R(PPS) = N + clkBias(PPS)`.
-4) Interpolate the PPP clock offset `δ_PPP` from the `.clk` file from measurement epochs (`t_R = rcvTow`) to `t_R(PPS)`:
-   - this is required because the `.clk` is provided at measurement times (`rcvTow`), while PPS is a different instant within the second.
+4) Interpolate the PPP clock offset `δ_PPP` from the `.clk` file from measurement epochs (the `.obs`/`.clk` epoch timestamps, numerically `t_R = rcvTow`) to `t_R(PPS)`:
+   - this is required because the `.clk` is provided at observation/measurement epoch tags (which may be at a non-zero within-second phase like `…SS.008`), while PPS is a different instant within the second.
 5) Convert `t_R(PPS)` to true GPS time using the PPP mapping. Under assumption A:
    - `t_G_true(PPS) = t_R(PPS) - δ_PPP(PPS)`.
 6) PPS error (ignoring quantization) can then be expressed as either:
