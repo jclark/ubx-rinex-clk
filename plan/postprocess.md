@@ -44,10 +44,12 @@ Each line is the PPS error in seconds for consecutive integer GPS seconds. Negat
 ## Algorithm Overview
 
 For each integer GPS second N covered by both the UBX and .clk data:
-1. Interpolate `clkBias` at receiver time `t_R ≈ N` from NAV-CLOCK data
-2. Compute refined `t_R(PPS) = N + clkBias`
+1. Find nav samples bracketing `gpsTow = N` (the receiver's estimated GPS time)
+2. Interpolate `t_R(PPS)` from `(gpsTow, t_R)` pairs at `gpsTow = N`
 3. Interpolate `δ_PPP` at `t_R(PPS)` from .clk data
-4. Compute PPS error: `ε = clkBias - δ_PPP`
+4. Compute PPS error: `ε = t_R(PPS) - δ_PPP(t_R(PPS)) - N`
+
+This avoids approximating `t_R ≈ N` and naturally handles the nav↔meas epoch offset.
 
 ## Processing Steps
 
@@ -84,49 +86,48 @@ Extract:
 - Clock offset `δ_PPP` in seconds (the large floating-point value, e.g., `8.423e-03`)
 - Optional: sigma (uncertainty)
 
-**Important**: The .clk epoch times are in receiver time (derived from `rcvTow` in the RINEX observations). They represent `t_R(meas)`.
+**Important**: The .clk epoch labels are the RINEX epoch tags (numerically the `rcvTow` you fed PPP), so we treat them as `t_R` for interpolation. Don't be confused by the header's `TIME SYSTEM ID GPS` - those epoch labels are receiver time, not true GPS time.
 
 ### 4. Build Interpolation Functions
 
-For both `clkBias` and `δ_PPP`, provide interpolation functions:
+Two interpolation functions are needed:
 
 ```python
-def interpolate_clk_bias(t_R: float, nav_epochs: list[NavEpoch], reset_tR: list[float]) -> float
+def interpolate_t_R_at_pps(gpsTow_target: float, nav_epochs: list[NavEpoch], reset_tR: list[float]) -> float
 def interpolate_ppp_offset(t_R: float, clk_epochs: list[ClkEpoch], reset_tR: list[float]) -> float
 ```
 
-The `interpolate_clk_bias` function can be reused from `fixobstime.py`.
+**`interpolate_t_R_at_pps`**: Given a target `gpsTow = N` (integer second), find bracketing nav samples and linearly interpolate `t_R` from `(gpsTow, t_R)` pairs. This gives us `t_R(PPS)` - the receiver time when PPS fires. Reject any bracket where the two t_R endpoints span a reset (i.e., a ~1 ms discontinuity in t_R lies between them).
 
-The `interpolate_ppp_offset` function is similar but operates on ClkEpoch data. Since .clk files typically have 1-second spacing (matching RINEX observation epochs), linear interpolation between samples is appropriate.
+**`interpolate_ppp_offset`**: Given `t_R(PPS)`, interpolate `δ_PPP` from the .clk data. The .clk epoch times are the independent variable (measurement-epoch phase from RINEX). Since .clk files typically have 1-second spacing, linear interpolation between samples is appropriate. Reject if a `reset_tR` lies strictly between the two bracketing .clk epochs. For edges (start/end of data), skip rather than extrapolate.
 
 ### 5. Determine PPS Epochs
 
-Find the range of integer GPS seconds covered by both datasets:
-- From UBX: first and last `t_R(nav)` values
-- From .clk: first and last epoch times
-- PPS range: intersection of both, rounded to integer seconds
+Find the range of integer GPS seconds to iterate:
+- From UBX: first and last `gpsTow` values from nav epochs
+- `N_start = ceil(min(gpsTow))`, `N_end = floor(max(gpsTow))`
+- Candidate N: all integer seconds in `[N_start, N_end]`
+- For each N, after computing `t_R(PPS)`, check if it lies within the .clk time span before attempting δ_PPP interpolation
 
 ### 6. Compute PPS Error
 
 For each integer GPS second N in the range:
 
-1. **Interpolate clkBias at t_R ≈ N**:
-   - Use `interpolate_clk_bias(N, nav_epochs, reset_tR)`
-   - Since clkBias is typically < 1 ms, using t_R = N is a good approximation
+1. **Interpolate t_R(PPS) at gpsTow = N**:
+   - Use `interpolate_t_R_at_pps(N, nav_epochs, reset_tR)`
+   - Find nav samples bracketing `gpsTow = N` and interpolate `t_R` from `(gpsTow, t_R)` pairs
+   - This gives the receiver time when PPS fires (when the receiver believes `t_G_est = N`)
 
-2. **Compute t_R(PPS)**:
-   - `t_R(PPS) = N + clkBias`
-   - This is the receiver time when PPS fires
-
-3. **Interpolate δ_PPP at t_R(PPS)**:
+2. **Interpolate δ_PPP at t_R(PPS)**:
    - Use `interpolate_ppp_offset(t_R(PPS), clk_epochs, reset_tR)`
    - The .clk epochs are at measurement times (e.g., N+0.008 for F9T, N-0.001 for M8T)
-   - Interpolation bridges the ~8ms gap between PPS and measurement epochs
+   - Interpolation bridges the gap between PPS and measurement epochs
 
-4. **Compute error**:
-   - `ε = clkBias - δ_PPP`
+3. **Compute error**:
+   - `ε = t_R(PPS) - δ_PPP(t_R(PPS)) - N`
+   - This is equivalent to `t_G_true(PPS) - N` since `t_G_true = t_R - δ_PPP`
 
-5. **Skip if reset boundary crossed**:
+4. **Skip if reset boundary crossed**:
    - If either interpolation fails due to reset boundaries, skip this PPS epoch
    - Emit warning to stderr
 
@@ -176,7 +177,6 @@ from fixobstime import (
     RawEpoch,
     parse_ubx,
     detect_resets,
-    interpolate_clk_bias,
     calendar_to_gps_tow,
     gps_tow_to_calendar,
     SECONDS_PER_WEEK,
@@ -195,15 +195,27 @@ def parse_clk(clk_stream: TextIO) -> list[ClkEpoch]:
     Returns list of ClkEpoch sorted by time.
     """
 
+def interpolate_t_R_at_pps(
+    gpsTow_target: float,
+    nav_epochs: list[NavEpoch],
+    reset_tR: list[float],
+) -> float:
+    """
+    Interpolate receiver time t_R at which gpsTow = gpsTow_target.
+    Uses (gpsTow, t_R) pairs from nav epochs.
+    Raises ValueError if the bracketing t_R endpoints span a reset.
+    """
+
 def interpolate_ppp_offset(
     t_R: float,
     clk_epochs: list[ClkEpoch],
     reset_tR: list[float],
 ) -> float:
     """
-    Interpolate PPP clock offset at receiver time t_R.
-    Similar to interpolate_clk_bias but for .clk data.
-    Raises ValueError if interpolation spans a reset boundary.
+    Interpolate PPP clock offset δ_PPP at receiver time t_R.
+    Uses .clk epoch times as the independent variable.
+    Raises ValueError if t_R is outside the .clk data range or if a
+    reset_tR lies strictly between the two bracketing .clk epochs.
     """
 
 def compute_pps_errors(
@@ -245,7 +257,7 @@ If the sign convention were opposite, we would use `-δ_PPP` in the error calcul
 - **Week rollovers**: Handle time-of-week wrapping at 604800 seconds
 - **Data gaps**: If .clk or UBX has gaps, skip those PPS epochs
 - **Reset boundaries**: Do not interpolate across clock resets; skip affected epochs
-- **Start/end of data**: First and last few PPS may lack bracketing samples; use extrapolation with clkDrift or skip
+- **Start/end of data**: First and last few PPS may lack bracketing samples; skip them
 
 ## Dependencies
 
@@ -281,14 +293,19 @@ Output is written to stdout.
 - Handle gaps in data
 - Verify epoch time conversion to GPS week/tow
 
+**`interpolate_t_R_at_pps` tests**:
+- Normal interpolation between two nav samples
+- Reject when bracketing t_R values span a reset (discontinuity in t_R domain)
+- Reject when gpsTow is outside nav data range
+
 **`interpolate_ppp_offset` tests**:
 - Normal interpolation between two samples
-- Extrapolation at data boundaries
-- Reject interpolation across reset boundaries
+- Reject when t_R is outside data range
+- Reject when a reset_tR lies strictly between bracketing .clk epochs
 
 **`compute_pps_errors` tests**:
-- Synthetic test with known clkBias and δ_PPP values
-- Verify error = clkBias - δ_PPP
+- Synthetic test with known nav epochs and δ_PPP values
+- Verify error = t_R(PPS) - δ_PPP - N
 - Skip PPS epochs near resets
 - Handle data range boundaries
 
@@ -312,11 +329,11 @@ Output is written to stdout.
 - Write unit tests
 - Verify: `make test` passes
 
-### Step 3: Implement `interpolate_ppp_offset`
+### Step 3: Implement `interpolate_t_R_at_pps` and `interpolate_ppp_offset`
 
-- Linear interpolation between ClkEpoch samples
-- Reject interpolation across reset boundaries
-- Handle edge cases (extrapolation, gaps)
+- `interpolate_t_R_at_pps`: interpolate t_R from (gpsTow, t_R) pairs at target gpsTow; reject if bracketing t_R values span a reset
+- `interpolate_ppp_offset`: linear interpolation between ClkEpoch samples; reject if outside data range or spans reset
+- Skip at edges rather than extrapolate
 - Write unit tests
 - Verify: `make test` passes
 
@@ -337,20 +354,22 @@ Output is written to stdout.
 
 ## Example Output
 
-For F9T with δ_PPP ≈ +8.4 ms and clkBias ≈ +8.4 ms (both large, but nearly equal):
+For F9T (timing receiver) with δ_PPP ≈ +8.4 ms and clkBias bounded < 1 ms:
 ```
 -1.234567e-08
 -1.345678e-08
 ...
 ```
 
-The PPS error is the difference (clkBias - δ_PPP), which should be tens of nanoseconds. A negative error means the receiver's GPS time estimate is ahead of true GPS time, so PPS fires early.
+The PPS error `ε = t_R(PPS) - δ_PPP - N` should be tens of nanoseconds. The receiver's clkBias is kept small by periodic 1 ms resets, while δ_PPP reflects the full receiver clock offset from true GPS time. The difference between t_R(PPS) and N+δ_PPP reveals the GPS time estimation error.
 
-For M8T (navigation-grade receiver, less accurate time estimate):
+A negative error means true GPS time hasn't reached N yet when PPS fires (PPS is early).
+
+For M8T (navigation-grade receiver):
 ```
 2.345678e-08
 2.456789e-08
 ...
 ```
 
-Errors may be slightly larger but still in the tens of nanoseconds range for a good PPP solution.
+Errors should still be in the tens of nanoseconds range for a good PPP solution.
