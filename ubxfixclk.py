@@ -332,16 +332,29 @@ def interpolate_clk_bias(
     if not nav_epochs:
         raise ValueError("No navigation epochs available")
 
-    # Find nearest preceding and following nav samples
-    prev_epoch = None
-    next_epoch = None
+    # Find nearest preceding and following nav samples (binary search).
+    # Cache the t_R values so repeated calls don't rebuild the list.
+    # Key by list identity: run() passes the same nav_epochs list each time.
+    if not hasattr(interpolate_clk_bias, "_t_R_cache"):
+        setattr(interpolate_clk_bias, "_t_R_cache", {})
+    t_R_cache: dict[int, list[float]] = getattr(interpolate_clk_bias, "_t_R_cache")
 
-    for epoch in nav_epochs:
-        if epoch.t_R <= t_R_target:
-            prev_epoch = epoch
-        if epoch.t_R >= t_R_target and next_epoch is None:
-            next_epoch = epoch
-            break
+    cache_key = id(nav_epochs)
+    t_values = t_R_cache.get(cache_key)
+    if (
+        t_values is None
+        or len(t_values) != len(nav_epochs)
+        or (t_values and (t_values[0] != nav_epochs[0].t_R or t_values[-1] != nav_epochs[-1].t_R))
+    ):
+        t_values = [e.t_R for e in nav_epochs]
+        t_R_cache[cache_key] = t_values
+
+    idx = bisect.bisect_left(t_values, t_R_target)
+    if idx < len(nav_epochs) and t_values[idx] == t_R_target:
+        return nav_epochs[idx].clkBias
+
+    prev_epoch = nav_epochs[idx - 1] if idx > 0 else None
+    next_epoch = nav_epochs[idx] if idx < len(nav_epochs) else None
 
     def crosses_reset_inclusive_end(t_start: float, t_end: float) -> bool:
         """Check if (t_start, t_end] contains any reset instant.
@@ -460,57 +473,90 @@ def nearest_millisecond_seconds(x: float) -> float:
     return ms_rounded * 0.001
 
 
+def nearest_integer(x: float) -> int:
+    """Round to nearest integer with ties away from zero."""
+    if x >= 0:
+        return int(math.floor(x + 0.5))
+    return -int(math.floor(-x + 0.5))
+
+
 def seconds_to_ms(t: float) -> int:
     """Convert seconds to an integer millisecond tick (nearest-ms)."""
     return int(round(t * 1000.0))
 
 
-def normalize_offset_ms(raw_offset_ms: int) -> int:
-    """Normalize an offset (ms) to the range [-500, 499]."""
-    return ((raw_offset_ms + 500) % 1000) - 500
+def normalize_offset_seconds(raw_offset_s: float) -> float:
+    """Reduce an offset to within about ±0.5 seconds by removing whole seconds."""
+    return raw_offset_s - float(nearest_integer(raw_offset_s))
 
 
-def find_nearest_nav_ms(meas_ms: int, nav_ms_sorted: list[int]) -> int:
-    """Return the navigation-epoch millisecond tick nearest to meas_ms."""
-    if not nav_ms_sorted:
-        raise ValueError("No navigation epochs available")
+def find_nearest_index(x: float, sorted_values: list[float]) -> int:
+    """Return index of the element in sorted_values closest to x."""
+    if not sorted_values:
+        raise ValueError("Empty sorted_values")
 
-    idx = bisect.bisect_left(nav_ms_sorted, meas_ms)
+    idx = bisect.bisect_left(sorted_values, x)
     if idx <= 0:
-        return nav_ms_sorted[0]
-    if idx >= len(nav_ms_sorted):
-        return nav_ms_sorted[-1]
+        return 0
+    if idx >= len(sorted_values):
+        return len(sorted_values) - 1
 
-    before = nav_ms_sorted[idx - 1]
-    after = nav_ms_sorted[idx]
-    if abs(after - meas_ms) < abs(meas_ms - before):
+    before = idx - 1
+    after = idx
+    if abs(sorted_values[after] - x) < abs(x - sorted_values[before]):
         return after
     return before
 
 
-def estimate_measurement_epoch_offset_ms(
-    meas_ms: int,
-    nav_ms_sorted: list[int],
-    *,
-    max_abs_offset_ms: int = 50,
-) -> int:
-    """Estimate measurement-epoch offset relative to nav epochs, in milliseconds.
+def match_raw_epoch_by_tow_ms(
+    tow_label: float,
+    raw_by_ms: dict[int, RawEpoch],
+) -> RawEpoch:
+    """Match a CLK epoch label to RXM-RAWX by integer-millisecond time tag.
 
-    The measurement time labels (from .obs/.clk) can be offset from the receiver's
-    nav epochs by a small, stable fraction of a second (e.g. +8 ms), and that
-    offset can shift by ±1 ms when the receiver applies clock resets.
-
-    This returns an offset in the range [-500, 499] milliseconds.
+    The CLK epoch labels should correspond to measurement epochs, and RXM-RAWX
+    rcvTow is the authoritative measurement time tag. We match by rounding both
+    to the nearest millisecond and requiring an exact millisecond match.
     """
-    nav_ms = find_nearest_nav_ms(meas_ms, nav_ms_sorted)
-    raw_offset_ms = meas_ms - nav_ms
-    offset_ms = normalize_offset_ms(raw_offset_ms)
-    if abs(offset_ms) > max_abs_offset_ms:
+    if not raw_by_ms:
+        raise ValueError("No RXM-RAWX epochs available")
+
+    tow_ms = seconds_to_ms(tow_label)
+    raw_epoch = raw_by_ms.get(tow_ms)
+    if raw_epoch is None:
         raise ValueError(
-            f"Measurement epoch {meas_ms} ms has implausible offset {offset_ms} ms "
-            f"from nearest NAV epoch {nav_ms} ms"
+            f"No RXM-RAWX epoch matching CLK tow={tow_label:.6f} (tow_ms={tow_ms})"
         )
-    return offset_ms
+    return raw_epoch
+
+
+def estimate_measurement_epoch_offset(
+    rcvTow_meas: float,
+    nav_t_R_sorted: list[float],
+    *,
+    max_abs_offset_s: float = 0.05,
+) -> float:
+    """Estimate measurement-epoch offset relative to nav epochs, in seconds.
+
+    Uses RXM-RAWX rcvTow for the measurement epoch and NAV-derived receiver time
+    t_R = gpsTow + clkBias for the nav epochs, then reduces the difference modulo
+    1 second so missing nav epochs don't produce spurious ~1s offsets.
+    """
+    if not nav_t_R_sorted:
+        raise ValueError("No navigation epochs available")
+
+    nav_idx = find_nearest_index(rcvTow_meas, nav_t_R_sorted)
+    nav_t_R = nav_t_R_sorted[nav_idx]
+    raw_offset_s = rcvTow_meas - nav_t_R
+    offset_s = normalize_offset_seconds(raw_offset_s)
+
+    if abs(offset_s) > max_abs_offset_s:
+        raise ValueError(
+            f"Implausible measurement-vs-nav offset {offset_s:.6f}s at rcvTow={rcvTow_meas:.6f} "
+            f"(nearest nav t_R={nav_t_R:.6f})"
+        )
+
+    return offset_s
 
 
 def run(ubx_file: BinaryIO, clk_file: TextIO, output: TextIO) -> None:
@@ -524,7 +570,12 @@ def run(ubx_file: BinaryIO, clk_file: TextIO, output: TextIO) -> None:
 
     # Sort nav_epochs by t_R
     nav_epochs_sorted = sorted(nav_epochs, key=lambda e: e.t_R)
-    nav_ms_sorted = [seconds_to_ms(e.t_R) for e in nav_epochs_sorted]
+    nav_t_R_sorted = [e.t_R for e in nav_epochs_sorted]
+
+    raw_epochs_sorted = sorted(raw_epochs, key=lambda e: e.rcvTow)
+    raw_by_ms: dict[int, RawEpoch] = {}
+    for raw_epoch in raw_epochs_sorted:
+        raw_by_ms.setdefault(seconds_to_ms(raw_epoch.rcvTow), raw_epoch)
 
     # Detect clock resets
     reset_tR = detect_resets(nav_epochs, raw_epochs)
@@ -545,14 +596,14 @@ def run(ubx_file: BinaryIO, clk_file: TextIO, output: TextIO) -> None:
         try:
             week, tow, clock_offset = parse_clk_line(line)
 
-            # The CLK epoch time corresponds to the measurement time label (from the .obs/.clk).
-            # For some receivers this label is offset from the nav epoch by a small, consistent
-            # fraction (e.g. 8 ms). Use UBX nav epochs to estimate and remove that offset.
-            t_R_meas = tow
-            meas_ms = seconds_to_ms(t_R_meas)
-            meas_offset_ms = estimate_measurement_epoch_offset_ms(meas_ms, nav_ms_sorted)
-            t_R_nav = (meas_ms - meas_offset_ms) / 1000.0
-            meas_offset = meas_offset_ms / 1000.0
+            # The CLK epoch time corresponds to the measurement epoch label (from the .obs/.clk).
+            # Use RXM-RAWX rcvTow to anchor the receiver-time tag of that measurement epoch.
+            raw_epoch = match_raw_epoch_by_tow_ms(tow, raw_by_ms)
+            t_R_meas = raw_epoch.rcvTow
+
+            # Estimate the measurement-vs-nav epoch offset using nav receiver-time tags.
+            meas_offset = estimate_measurement_epoch_offset(t_R_meas, nav_t_R_sorted)
+            t_R_nav = t_R_meas - meas_offset
 
             # Interpolate clkBias at the corresponding nav epoch receiver time
             clk_bias = interpolate_clk_bias(t_R_nav, nav_epochs_sorted, reset_tR)
