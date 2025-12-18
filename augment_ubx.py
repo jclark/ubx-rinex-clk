@@ -11,13 +11,12 @@ For each message type, adds ONE human-readable field:
 import json
 import struct
 import sys
-from typing import Optional
 
 # UBX header is 6 bytes: sync(2) + class(1) + id(1) + length(2)
 UBX_HEADER_LEN = 6
 
 
-def decode_rxm_rawx(payload: bytes) -> Optional[float]:
+def decode_rxm_rawx(payload: bytes) -> float | None:
     """
     Decode RXM-RAWX payload, return rcvTow as double.
     """
@@ -28,7 +27,7 @@ def decode_rxm_rawx(payload: bytes) -> Optional[float]:
     return rcvTow
 
 
-def decode_nav_timegps(payload: bytes) -> Optional[float]:
+def decode_nav_timegps(payload: bytes) -> float | None:
     """
     Decode NAV-TIMEGPS payload, return GPS time of week in seconds.
     Structure: iTOW(U4), fTOW(I4), week(I2), leapS(I1), valid(X1), tAcc(U4)
@@ -43,7 +42,7 @@ def decode_nav_timegps(payload: bytes) -> Optional[float]:
     return gpsTow
 
 
-def decode_nav_clock(payload: bytes) -> Optional[float]:
+def decode_nav_clock(payload: bytes) -> float | None:
     """
     Decode NAV-CLOCK payload, return clock bias in seconds.
     """
@@ -134,7 +133,7 @@ def main():
     augmenter = Augmenter()
 
     try:
-        with open(input_file, 'r') as f:
+        with open(input_file) as f:
             for line in f:
                 line = line.strip()
                 if not line:
