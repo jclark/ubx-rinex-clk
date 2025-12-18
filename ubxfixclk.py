@@ -9,6 +9,7 @@ to compute PPS timing errors.
 """
 
 import argparse
+import bisect
 import json
 import math
 import struct
@@ -459,6 +460,59 @@ def nearest_millisecond_seconds(x: float) -> float:
     return ms_rounded * 0.001
 
 
+def seconds_to_ms(t: float) -> int:
+    """Convert seconds to an integer millisecond tick (nearest-ms)."""
+    return int(round(t * 1000.0))
+
+
+def normalize_offset_ms(raw_offset_ms: int) -> int:
+    """Normalize an offset (ms) to the range [-500, 499]."""
+    return ((raw_offset_ms + 500) % 1000) - 500
+
+
+def find_nearest_nav_ms(meas_ms: int, nav_ms_sorted: list[int]) -> int:
+    """Return the navigation-epoch millisecond tick nearest to meas_ms."""
+    if not nav_ms_sorted:
+        raise ValueError("No navigation epochs available")
+
+    idx = bisect.bisect_left(nav_ms_sorted, meas_ms)
+    if idx <= 0:
+        return nav_ms_sorted[0]
+    if idx >= len(nav_ms_sorted):
+        return nav_ms_sorted[-1]
+
+    before = nav_ms_sorted[idx - 1]
+    after = nav_ms_sorted[idx]
+    if abs(after - meas_ms) < abs(meas_ms - before):
+        return after
+    return before
+
+
+def estimate_measurement_epoch_offset_ms(
+    meas_ms: int,
+    nav_ms_sorted: list[int],
+    *,
+    max_abs_offset_ms: int = 50,
+) -> int:
+    """Estimate measurement-epoch offset relative to nav epochs, in milliseconds.
+
+    The measurement time labels (from .obs/.clk) can be offset from the receiver's
+    nav epochs by a small, stable fraction of a second (e.g. +8 ms), and that
+    offset can shift by ±1 ms when the receiver applies clock resets.
+
+    This returns an offset in the range [-500, 499] milliseconds.
+    """
+    nav_ms = find_nearest_nav_ms(meas_ms, nav_ms_sorted)
+    raw_offset_ms = meas_ms - nav_ms
+    offset_ms = normalize_offset_ms(raw_offset_ms)
+    if abs(offset_ms) > max_abs_offset_ms:
+        raise ValueError(
+            f"Measurement epoch {meas_ms} ms has implausible offset {offset_ms} ms "
+            f"from nearest NAV epoch {nav_ms} ms"
+        )
+    return offset_ms
+
+
 def run(ubx_file: BinaryIO, clk_file: TextIO, output: TextIO) -> None:
     """Process UBX and CLK data, write JSON Lines output."""
     # Parse UBX data
@@ -470,6 +524,7 @@ def run(ubx_file: BinaryIO, clk_file: TextIO, output: TextIO) -> None:
 
     # Sort nav_epochs by t_R
     nav_epochs_sorted = sorted(nav_epochs, key=lambda e: e.t_R)
+    nav_ms_sorted = [seconds_to_ms(e.t_R) for e in nav_epochs_sorted]
 
     # Detect clock resets
     reset_tR = detect_resets(nav_epochs, raw_epochs)
@@ -490,24 +545,30 @@ def run(ubx_file: BinaryIO, clk_file: TextIO, output: TextIO) -> None:
         try:
             week, tow, clock_offset = parse_clk_line(line)
 
-            # tow is receiver time (from CLK timestamp)
-            t_R = tow
+            # The CLK epoch time corresponds to the measurement time label (from the .obs/.clk).
+            # For some receivers this label is offset from the nav epoch by a small, consistent
+            # fraction (e.g. 8 ms). Use UBX nav epochs to estimate and remove that offset.
+            t_R_meas = tow
+            meas_ms = seconds_to_ms(t_R_meas)
+            meas_offset_ms = estimate_measurement_epoch_offset_ms(meas_ms, nav_ms_sorted)
+            t_R_nav = (meas_ms - meas_offset_ms) / 1000.0
+            meas_offset = meas_offset_ms / 1000.0
 
-            # Interpolate clkBias at this receiver time
-            clk_bias = interpolate_clk_bias(t_R, nav_epochs_sorted, reset_tR)
+            # Interpolate clkBias at the corresponding nav epoch receiver time
+            clk_bias = interpolate_clk_bias(t_R_nav, nav_epochs_sorted, reset_tR)
 
-            # PPP and UBX use compatible drift, but can differ by an arbitrary integer number
-            # of milliseconds due to how receiver-time tags and clock resets are represented.
-            # Remove the nearest integer millisecond so PPP's offset is comparable to clkBias.
-            ms_offset = nearest_millisecond_seconds(clock_offset - clk_bias)
-            clock_offset_corrected = clock_offset - ms_offset
+            # Convert PPP's clock offset from the measurement time label to the nav epoch time.
+            clock_offset_corrected = clock_offset - meas_offset
 
             # PPS error estimate (excluding quantization)
             error = clk_bias - clock_offset_corrected
 
             # Format output
             t_read = format_rfc3339(week, tow)
-            output.write(json.dumps({"interval": error, "tRead": t_read}) + "\n")
+            try:
+                output.write(json.dumps({"interval": error, "tRead": t_read}) + "\n")
+            except BrokenPipeError:
+                return
 
         except ValueError as e:
             print(f"Warning: Skipping epoch: {e}", file=sys.stderr)
