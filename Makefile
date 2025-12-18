@@ -11,13 +11,13 @@
 
 all: m8t.obs f9t.obs m8t-aug.jsonl f9t-aug.jsonl
 
-# Extract RXM-RAWX packets from M8T JSONL and convert to binary UBX
+# Extract relevant UBX packets (RXM-RAWX, NAV-CLOCK, NAV-TIMEGPS) and convert to binary
+# NAV-CLOCK may appear as "NAV-CLOCK" or "NAV-0x22" depending on decoder
 m8t.ubx: m8t.jsonl
-	jq -r 'select(.msg == "RXM-RAWX") | .bin' $< | xxd -r -p > $@
+	jq -r 'select(.msg == "RXM-RAWX" or .msg == "NAV-CLOCK" or .msg == "NAV-0x22" or .msg == "NAV-TIMEGPS") | .bin' $< | xxd -r -p > $@
 
-# Extract RXM-RAWX packets from F9T JSONL and convert to binary UBX
 f9t.ubx: f9t.jsonl
-	jq -r 'select(.msg == "RXM-RAWX") | .bin' $< | xxd -r -p > $@
+	jq -r 'select(.msg == "RXM-RAWX" or .msg == "NAV-CLOCK" or .msg == "NAV-0x22" or .msg == "NAV-TIMEGPS") | .bin' $< | xxd -r -p > $@
 
 # Convert UBX to RINEX observation file
 m8t.obs: m8t.ubx
