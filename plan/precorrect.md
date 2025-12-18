@@ -146,25 +146,45 @@ class NavEpoch:
     gpsTow: float         # iTOW/1000 + fTOW/1e9 (seconds)
     clkBias: float        # seconds
     clkDrift: float       # s/s
+    prev_rcvTow: float    # rcvTow of the preceding RXM-RAWX (preserves interleaving info)
 
     @property
     def t_R(self) -> float:
         """Receiver time = gpsTow + clkBias"""
         return self.gpsTow + self.clkBias
+
+@dataclass
+class RawEpoch:
+    rcvTow: float         # receiver time of week (seconds)
+    reset_flag: bool      # recStat bit 1 (clock reset indicator)
 ```
 
 ## Program Structure (for testability)
 
 ```python
-def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[float]]:
+def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch]]:
     """
-    Ingest .ubx file, extract and combine NAV-CLOCK + NAV-TIMEGPS by iTOW.
-    Detect clock resets.
-    Return (nav_epochs, reset_tR) where reset_tR lists receiver-time instants
-    (seconds-of-week in `t_R`) at which a ±1 ms reset occurred.
+    Ingest .ubx file, extract data with minimal processing.
+    - Combine NAV-CLOCK + NAV-TIMEGPS by iTOW into NavEpoch
+    - Record rcvTow of the preceding RXM-RAWX in each NavEpoch
+    - Extract RXM-RAWX timestamps and reset flags into RawEpoch
+    Return (nav_epochs, raw_epochs).
+    """
 
-    Also emit warnings to stderr when a discontinuity is detected (or a reset
-    flag is observed), since reset semantics are not yet fully characterized.
+def detect_resets(
+    nav_epochs: list[NavEpoch],
+    raw_epochs: list[RawEpoch],
+) -> list[float]:
+    """
+    Analyze nav and raw epochs to detect clock resets.
+    Return reset_tR: list of receiver-time instants (seconds-of-week)
+    at which a ±1 ms reset occurred.
+
+    Detection methods:
+    - RXM-RAWX recStat reset flag (if available)
+    - ≈±1 ms discontinuities in t_R(nav) = gpsTow + clkBias
+
+    Emit warnings to stderr when discontinuities are detected.
     """
 
 def fix_obs_times(
@@ -181,10 +201,11 @@ def fix_obs_times(
 def run(ubx_input: BinaryIO, obs_input: TextIO, obs_output: TextIO) -> None:
     """
     Orchestrate the workflow:
-    1. nav_epochs, reset_tR = parse_ubx(ubx_input)
-    2. lines = obs_input.readlines()
-    3. fix_obs_times(nav_epochs, reset_tR, lines)
-    4. obs_output.writelines(lines)
+    1. nav_epochs, raw_epochs = parse_ubx(ubx_input)
+    2. reset_tR = detect_resets(nav_epochs, raw_epochs)
+    3. lines = obs_input.readlines()
+    4. fix_obs_times(nav_epochs, reset_tR, lines)
+    5. obs_output.writelines(lines)
     """
 
 def main() -> None:
@@ -194,7 +215,8 @@ def main() -> None:
 ```
 
 This structure allows:
-- Unit testing `parse_ubx` with bytes buffers
+- Unit testing `parse_ubx` with bytes buffers (pure extraction, no logic)
+- Unit testing `detect_resets` with synthetic NavEpoch/RawEpoch lists (reset logic isolated)
 - Unit testing `fix_obs_times` with mock NavEpoch lists and line lists
 - Integration testing `run` with StringIO/BytesIO streams
 
@@ -290,8 +312,16 @@ check: lint typecheck test
 **`parse_ubx` tests**:
 - Parse single NAV-CLOCK message
 - Parse single NAV-TIMEGPS message
-- Parse RXM-RAWX with clock reset flag and verify reset_tR extraction
+- Parse RXM-RAWX and verify RawEpoch extraction (rcvTow, reset_flag)
 - Pair NAV-CLOCK and NAV-TIMEGPS by iTOW
+- Verify prev_rcvTow is set correctly in NavEpoch
+
+**`detect_resets` tests**:
+- No resets: continuous t_R sequence → empty list
+- Reset flag set in RawEpoch → reset_tR contains that instant
+- ≈±1 ms discontinuity in t_R(nav) → reset_tR contains that instant
+- Both flag and discontinuity at same time → single entry (not duplicated)
+- Multiple resets in sequence
 
 **`fix_obs_times` tests** (data-driven, table-based):
 - Small synthetic inputs with known clkBias values
@@ -339,15 +369,25 @@ def test_fix_obs_times(nav_epochs, reset_tR, input_lines, expected_lines):
 
 ### Step 3: Implement `parse_ubx`
 
-- Define `NavEpoch` dataclass
+- Define `NavEpoch` and `RawEpoch` dataclasses
 - Implement UBX message parsing (sync, class, id, length, payload, checksum)
 - Extract NAV-CLOCK, NAV-TIMEGPS, RXM-RAWX fields
 - Pair NAV-CLOCK and NAV-TIMEGPS by iTOW
-- Collect `reset_tR` instants from RXM-RAWX clock reset flags (and/or detect ≈±1 ms discontinuities)
-- Write unit tests for each message type and pairing logic
+- Track prev_rcvTow for each NavEpoch
+- Return (list[NavEpoch], list[RawEpoch]) — pure extraction, no reset logic
+- Write unit tests for each message type, pairing logic, and prev_rcvTow tracking
 - Verify: `make test` passes
 
-### Step 4: Implement `fix_obs_times`
+### Step 4: Implement `detect_resets`
+
+- Analyze RawEpoch reset flags
+- Detect ≈±1 ms discontinuities in NavEpoch t_R sequence
+- Return list[float] of reset_tR instants
+- Emit warnings to stderr when discontinuities detected
+- Write unit tests with synthetic NavEpoch/RawEpoch sequences
+- Verify: `make test` passes
+
+### Step 5: Implement `fix_obs_times`
 
 - Parse RINEX epoch line format
 - Match RINEX epochs to NavEpochs using time (`t_R`)
@@ -357,9 +397,9 @@ def test_fix_obs_times(nav_epochs, reset_tR, input_lines, expected_lines):
 - Write data-driven unit tests with synthetic inputs
 - Verify: `make test` passes
 
-### Step 5: Integration
+### Step 6: Integration
 
-- Wire `parse_ubx` and `fix_obs_times` together in `run()`
+- Wire `parse_ubx`, `detect_resets`, and `fix_obs_times` together in `run()`
 - Test end-to-end with m8t/f9t data
 - Verify output is valid RINEX
 - Verify: `make check` passes
