@@ -21,10 +21,9 @@ obs: $(OBS_FILES)
 
 ubx: $(UBX_FILES)
 
-# Extract relevant UBX packets (RXM-RAWX, NAV-CLOCK, NAV-TIMEGPS) and convert to binary
-# NAV-CLOCK may appear as "NAV-CLOCK" or "NAV-0x22" depending on decoder
+# Extract all UBX packets and convert to binary
 %.ubx: %.jsonl
-	jq -r 'select(.msg == "RXM-RAWX" or .msg == "NAV-CLOCK" or .msg == "NAV-0x22" or .msg == "NAV-TIMEGPS") | .bin' $< | xxd -r -p > $@
+	jq -r 'select(.tag == "UBX") | .bin' $< | xxd -r -p > $@
 
 # Convert UBX to RINEX observation file
 %.obs: %.ubx
