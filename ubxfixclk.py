@@ -439,17 +439,17 @@ def parse_clk_line(line: str) -> tuple[int, float, float]:
 
 
 def format_rfc3339(week: int, tow: float) -> str:
-    """Format GPS week/TOW as RFC3339 string."""
+    """Format GPS week/TOW as RFC3339 string with millisecond precision."""
     year, month, day, hour, minute, second = gps_tow_to_calendar(tow, week)
 
     # Handle fractional seconds
     int_second = int(second)
     frac = second - int_second
-    microseconds = int(round(frac * 1_000_000))
+    milliseconds = int(round(frac * 1_000))
 
     # Handle rounding overflow
-    if microseconds >= 1_000_000:
-        microseconds = 0
+    if milliseconds >= 1_000:
+        milliseconds = 0
         int_second += 1
         if int_second >= 60:
             int_second = 0
@@ -461,7 +461,7 @@ def format_rfc3339(week: int, tow: float) -> str:
                     hour = 0
                     # Would need to increment day, but this is rare enough to ignore
 
-    return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{int_second:02d}.{microseconds:06d}Z"
+    return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{int_second:02d}.{milliseconds:03d}Z"
 
 
 def nearest_millisecond_seconds(x: float) -> float:
@@ -641,12 +641,21 @@ def main(argv: list[str]) -> None:
     )
     parser.add_argument("ubx_file", help="Input .ubx file")
     parser.add_argument("clk_file", help="Input .clk file from PPP (RINEX clock format)")
+    parser.add_argument(
+        "--chan", default="A->B",
+        help="Channel identifier for output (default: A->B)"
+    )
 
     args = parser.parse_args(argv)
 
     def write_json_line(error: float, t_read: str) -> None:
         try:
-            sys.stdout.write(json.dumps({"interval": error, "tRead": t_read}) + "\n")
+            record = {
+                "chan": args.chan,
+                "interval": f"{error:.12f}",
+                "tRead": t_read,
+            }
+            sys.stdout.write(json.dumps(record) + "\n")
         except BrokenPipeError:
             sys.exit(0)
 
