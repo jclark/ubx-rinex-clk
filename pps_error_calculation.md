@@ -77,6 +77,12 @@ PPS error = clkBias - (clock_offset - meas_offset)
 
 In real data, the program has to handle two practical issues:
 
-- **Interpolation.** For each PPP epoch (`rcvTow`), the program needs the corresponding `clkBias` at the nav epoch time tag `rcvTow_nav`. `NAV-CLOCK` provides `clkBias` only at discrete nav samples, so the program interpolates `clkBias` between the two nearest nav samples in receiver time (and may fall back to propagating with `clkDrift` over short gaps).
+**Interpolation:**
+- Need `clkBias` at the nav time tag `rcvTow_nav = rcvTow - meas_offset`.
+- `NAV-CLOCK` provides `clkBias` (and `clkDrift`) at discrete nav epochs.
+- Estimate `clkBias(rcvTow_nav)` from nearby nav epochs using linear interpolation when possible, otherwise short extrapolation using `clkDrift`.
+- Worked example: `rcvTow_nav = 288855.000` is before the first nav sample in `f9t.20251217.ubx`, so `clkBias` is extrapolated back from `rcvTow_nav = 288873.000`.
 
-- **Clock resets.** u-blox receivers sometimes apply a discrete ±1 ms step (“clock reset”) to keep `clkBias` bounded. The program detects these and avoids interpolating across a reset boundary; otherwise the computed PPS error would be wrong by about 1 ms.
+**Clock resets:**
+- u-blox receivers sometimes apply a discrete ±1 ms step (“clock reset”) to keep `clkBias` bounded.
+- The program detects these and avoids interpolating across a reset boundary; otherwise the computed PPS error would be wrong by about 1 ms.
