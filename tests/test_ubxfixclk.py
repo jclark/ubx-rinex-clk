@@ -2,14 +2,10 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-
-try:
-    import pytest
-except ImportError:
-    pytest = None  # type: ignore
-
 import io
 import struct
+
+import pytest
 
 from ubxfixclk import (
     SECONDS_PER_DAY,
