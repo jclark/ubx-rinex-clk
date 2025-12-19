@@ -1,0 +1,15 @@
+# Source JSONL data files
+*.jsonl
+
+# Uncompressed observation files (we commit .obs.gz)
+*.obs
+
+# PPP result archives
+*.ppp.zip
+
+# Error/warning logs
+*.txt
+
+# Undated UBX files (we commit dated ones like f9t.20251217.ubx)
+f9t.ubx
+m8t.ubx
