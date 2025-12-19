@@ -1,4 +1,4 @@
-PYTHON_FILES=fixobstime.py pps_error.py ubxfixclk.py
+PYTHON_FILES=fixobstime.py ubxfixclk.py
 
 lint:
 	.venv/bin/ruff check $(PYTHON_FILES)
