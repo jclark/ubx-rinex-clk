@@ -10,9 +10,12 @@ PPS error = true_GPS_time - gpsTow
 
 ## What We Have
 
-**From NAV-CLOCK (at nav epoch):**
-- `gpsTow` = receiver's GPS time estimate
-- `clkBias` = `rcvTow_nav - gpsTow`
+**From NAV-TIMEGPS (at nav epoch):**
+- `gpsTow` = receiver's estimated GPS time (iTOW + fTOW)
+
+**From NAV-CLOCK (at the same nav epoch):**
+- `clkBias` = `rcvTow_nav - gpsTow`  (receiver-time minus estimated GPS time)
+- so `rcvTow_nav = gpsTow + clkBias` (derived receiver-time tag of the nav epoch)
 
 **From PPP (at measurement epoch):**
 - `rcvTow` = receiver clock reading (the .obs timestamp)
@@ -24,7 +27,7 @@ The nav epoch and measurement epoch both target the same nominal GPS second. The
 
 ```
 true_GPS_time ≈ rcvTow - clock_offset    (from PPP)
-gpsTow ≈ rcvTow_nav - clkBias            (from NAV-CLOCK)
+gpsTow ≈ rcvTow_nav - clkBias            (from NAV-TIMEGPS + NAV-CLOCK)
 ```
 
 Both refer to approximately the same GPS instant.
@@ -46,7 +49,7 @@ where `meas_offset = rcvTow - rcvTow_nav`.
 
 Real values from f9t.20251217:
 
-**From NAV-CLOCK:**
+**From NAV-TIMEGPS / NAV-CLOCK:**
 - `gpsTow` = 288854.999574658
 - `clkBias` = 0.000425342
 - `rcvTow_nav` = 288855.000
