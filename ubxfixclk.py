@@ -14,6 +14,7 @@ import json
 import math
 import struct
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import BinaryIO, TextIO
 
@@ -559,8 +560,18 @@ def estimate_measurement_epoch_offset(
     return offset_s
 
 
-def run(ubx_file: BinaryIO, clk_file: TextIO, output: TextIO) -> None:
-    """Process UBX and CLK data, write JSON Lines output."""
+def run(
+    ubx_file: BinaryIO,
+    clk_file: TextIO,
+    on_result: Callable[[float, str], None],
+) -> None:
+    """Process UBX and CLK data, call on_result for each epoch.
+
+    Args:
+        ubx_file: Binary stream containing u-blox protocol messages
+        clk_file: Text stream containing PPP clock solution (RINEX clock format)
+        on_result: Callback called with (error_seconds, timestamp_rfc3339) for each epoch
+    """
     # Parse UBX data
     nav_epochs, raw_epochs = parse_ubx(ubx_file)
 
@@ -616,10 +627,7 @@ def run(ubx_file: BinaryIO, clk_file: TextIO, output: TextIO) -> None:
 
             # Format output
             t_read = format_rfc3339(week, tow)
-            try:
-                output.write(json.dumps({"interval": error, "tRead": t_read}) + "\n")
-            except BrokenPipeError:
-                return
+            on_result(error, t_read)
 
         except ValueError as e:
             print(f"Warning: Skipping epoch: {e}", file=sys.stderr)
@@ -636,9 +644,15 @@ def main(argv: list[str]) -> None:
 
     args = parser.parse_args(argv)
 
+    def write_json_line(error: float, t_read: str) -> None:
+        try:
+            sys.stdout.write(json.dumps({"interval": error, "tRead": t_read}) + "\n")
+        except BrokenPipeError:
+            sys.exit(0)
+
     with open(args.ubx_file, "rb") as ubx_f:
         with open(args.clk_file) as clk_f:
-            run(ubx_f, clk_f, sys.stdout)
+            run(ubx_f, clk_f, write_json_line)
 
 
 if __name__ == "__main__":

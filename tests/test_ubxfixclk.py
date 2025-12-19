@@ -1,5 +1,8 @@
 """Unit tests for ubxfixclk GPS time utilities."""
 
+from dataclasses import dataclass
+from pathlib import Path
+
 try:
     import pytest
 except ImportError:
@@ -22,7 +25,10 @@ from ubxfixclk import (
     nearest_millisecond_seconds,
     parse_clk_line,
     parse_ubx,
+    run,
 )
+
+DATA_DIR = Path(__file__).parent.parent / "data"
 
 
 class TestDaysInMonth:
@@ -695,3 +701,123 @@ class TestIntegration:
         result = format_rfc3339(week, tow)
 
         assert result == "2025-12-17T08:14:07.008000Z"
+
+
+@dataclass
+class ErrorStats:
+    """Statistics for PPS timing errors."""
+
+    count: int
+    max_abs: float
+    avg_abs: float
+    avg: float
+
+
+def compute_error_stats(ubx_path: Path, clk_path: Path) -> ErrorStats:
+    """Run ubxfixclk on dataset and compute error statistics.
+
+    Args:
+        ubx_path: Path to .ubx file
+        clk_path: Path to .clk file
+
+    Returns:
+        ErrorStats with computed statistics
+    """
+    errors: list[float] = []
+
+    def collect_error(error: float, _timestamp: str) -> None:
+        errors.append(error)
+
+    with open(ubx_path, "rb") as ubx_f, open(clk_path) as clk_f:
+        run(ubx_f, clk_f, collect_error)
+
+    if not errors:
+        raise ValueError("No errors collected")
+
+    abs_errors = [abs(e) for e in errors]
+    return ErrorStats(
+        count=len(errors),
+        max_abs=max(abs_errors),
+        avg_abs=sum(abs_errors) / len(errors),
+        avg=sum(errors) / len(errors),
+    )
+
+
+def assert_error_stats_in_range(
+    ubx_path: Path,
+    clk_path: Path,
+    *,
+    min_count: int,
+    max_abs_range: tuple[float, float],
+    avg_abs_range: tuple[float, float],
+    avg_range: tuple[float, float],
+) -> None:
+    """Check that error statistics for a dataset are within expected ranges.
+
+    Args:
+        ubx_path: Path to .ubx file
+        clk_path: Path to .clk file
+        min_count: Minimum expected number of epochs
+        max_abs_range: (min, max) bounds for max absolute error in seconds
+        avg_abs_range: (min, max) bounds for average absolute error in seconds
+        avg_range: (min, max) bounds for mean error in seconds
+    """
+    if not ubx_path.exists() or not clk_path.exists():
+        pytest.skip(f"Dataset not available: {ubx_path.name}")  # type: ignore[union-attr]
+
+    stats = compute_error_stats(ubx_path, clk_path)
+
+    # Verify epoch count
+    assert stats.count >= min_count, f"Expected >={min_count} epochs, got {stats.count}"
+
+    # Verify max absolute error is in range
+    min_max, max_max = max_abs_range
+    assert min_max <= stats.max_abs <= max_max, (
+        f"max_abs {stats.max_abs:.2e} not in range [{min_max:.0e}, {max_max:.0e}]"
+    )
+
+    # Verify average absolute error is in range
+    min_avg_abs, max_avg_abs = avg_abs_range
+    assert min_avg_abs <= stats.avg_abs <= max_avg_abs, (
+        f"avg_abs {stats.avg_abs:.2e} not in range [{min_avg_abs:.0e}, {max_avg_abs:.0e}]"
+    )
+
+    # Verify mean error is in range
+    min_avg, max_avg = avg_range
+    assert min_avg <= stats.avg <= max_avg, (
+        f"avg {stats.avg:.2e} not in range [{min_avg:.0e}, {max_avg:.0e}]"
+    )
+
+
+class TestDatasetErrors:
+    """Integration tests for PPS error computation on real datasets."""
+
+    def test_f9t_error_statistics(self) -> None:
+        """Test that f9t dataset produces expected error statistics.
+
+        The ZED-F9T is a dual-band receiver.
+        """
+        # Actual: max_abs ~8.8ns, avg_abs ~3.6ns, avg ~-3.6ns
+        assert_error_stats_in_range(
+            DATA_DIR / "f9t.20251217.ubx",
+            DATA_DIR / "f9t.20251217.ur.clk",
+            min_count=50000,
+            max_abs_range=(7e-9, 11e-9),
+            avg_abs_range=(2e-9, 5e-9),
+            avg_range=(-5e-9, -2e-9),
+        )
+
+    def test_m8t_error_statistics(self) -> None:
+        """Test that m8t dataset produces expected error statistics.
+
+        The NEO-M8T is a single-band receiver.
+        """
+        # Actual: max_abs ~49ns, avg_abs ~14ns, avg ~-8ns
+        assert_error_stats_in_range(
+            DATA_DIR / "m8t.ubx",
+            DATA_DIR / "m8t.20251217.ur.clk",
+            min_count=50000,
+            max_abs_range=(40e-9, 60e-9),
+            avg_abs_range=(10e-9, 18e-9),
+            avg_range=(-12e-9, -5e-9),
+        )
