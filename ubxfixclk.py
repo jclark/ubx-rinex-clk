@@ -16,7 +16,7 @@ import struct
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import BinaryIO, TextIO
+from typing import BinaryIO, TextIO, TypeAlias
 
 # GPS time constants
 GPS_EPOCH_YEAR = 1980
@@ -29,40 +29,55 @@ SECONDS_PER_DAY = 86400
 DISCONTINUITY_THRESHOLD = 0.0009  # 0.9 ms
 DISCONTINUITY_MAX = 0.0011  # 1.1 ms
 
+# Internal time representation
+# InternalTime is an offset in seconds from internal_epoch (float64).
+# This representation:
+# - Is immune to GPS week rollovers (time is monotonic)
+# - Keeps magnitudes small for sub-nanosecond float64 precision
+# - Makes epoch matching unambiguous across week boundaries
+InternalTime: TypeAlias = float
+
+# Internal epoch is an integer count of seconds since GPS epoch (1980-01-06 00:00:00 GPST)
+InternalEpoch: TypeAlias = int
+
 
 @dataclass
 class NavEpoch:
     """Navigation epoch data derived from NAV-CLOCK and NAV-TIMEGPS messages.
 
+    Uses InternalTime representation for monotonicity across GPS week boundaries.
+
     Attributes:
         itow_ms: Integer time-of-week in milliseconds (from NAV-CLOCK/NAV-TIMEGPS)
-        gps_tow: GPS time-of-week in seconds (iTOW/1000 + fTOW/1e9)
+        t_gps: GPS time in InternalTime representation (GPS TOW converted to InternalTime)
         clk_bias: Receiver clock bias in seconds
         clk_drift: Receiver clock drift in seconds/second
     """
     itow_ms: int
-    gps_tow: float
+    t_gps: InternalTime
     clk_bias: float
     clk_drift: float
 
     @property
-    def t_rcvr(self) -> float:
-        """Receiver time = gps_tow + clk_bias."""
-        return self.gps_tow + self.clk_bias
+    def t_rcvr(self) -> InternalTime:
+        """Receiver time = t_gps + clk_bias (in InternalTime representation)."""
+        return self.t_gps + self.clk_bias
 
 
 @dataclass
 class RawEpoch:
     """Raw measurement epoch data from RXM-RAWX messages.
 
+    Uses InternalTime representation for monotonicity across GPS week boundaries.
+
     Attributes:
-        rcv_tow: Receiver time-of-week in seconds
-        week: GPS week number
+        t_rcv: Receiver time in InternalTime representation
         reset_flag: Clock reset indicator from recStat bit 1
     """
-    rcv_tow: float
-    week: int
+    t_rcv: InternalTime
     reset_flag: bool
+
+
 
 
 def days_in_month(year: int, month: int) -> int:
@@ -190,21 +205,176 @@ def gps_tow_to_calendar(
     return year, month, day, hour, minute, second
 
 
-def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch]]:
+def gps_week_tow_to_abs_seconds(week: int, tow_s: float) -> float:
+    """Convert GPS week and time-of-week to absolute GPS seconds.
+
+    Args:
+        week: GPS week number since GPS epoch (1980-01-06)
+        tow_s: Time of week in seconds (0.0 - 604799.999...)
+
+    Returns:
+        Absolute GPS seconds since GPS epoch (1980-01-06 00:00:00 GPST)
+    """
+    return week * SECONDS_PER_WEEK + tow_s
+
+
+def abs_seconds_to_gps_week_tow(t_abs: float) -> tuple[int, float]:
+    """Convert absolute GPS seconds to GPS week and time-of-week.
+
+    Args:
+        t_abs: Absolute GPS seconds since GPS epoch
+
+    Returns:
+        Tuple of (gps_week, tow) where:
+        - gps_week: GPS week number since GPS epoch
+        - tow: Time of week in seconds (0.0 - 604799.999...)
+    """
+    gps_week = int(t_abs // SECONDS_PER_WEEK)
+    tow = t_abs % SECONDS_PER_WEEK
+    return gps_week, tow
+
+
+def calendar_to_abs_gps_seconds(
+    year: int, month: int, day: int, hour: int, minute: int, second: float
+) -> float:
+    """Convert calendar date/time (in GPST) to absolute GPS seconds.
+
+    All input times are assumed to be in GPS time (GPST), not UTC.
+    No leap second handling is performed.
+
+    Args:
+        year: Year (e.g., 2025)
+        month: Month (1-12)
+        day: Day of month (1-31)
+        hour: Hour (0-23)
+        minute: Minute (0-59)
+        second: Second with fractional part (0.0-59.999...)
+
+    Returns:
+        Absolute GPS seconds since GPS epoch (1980-01-06 00:00:00 GPST)
+    """
+    week, tow = calendar_to_gps_tow(year, month, day, hour, minute, second)
+    return gps_week_tow_to_abs_seconds(week, tow)
+
+
+def abs_gps_seconds_to_calendar(
+    t_abs: float,
+) -> tuple[int, int, int, int, int, float]:
+    """Convert absolute GPS seconds to calendar date/time (in GPST).
+
+    All output times are in GPS time (GPST), not UTC.
+    No leap second handling is performed.
+
+    Args:
+        t_abs: Absolute GPS seconds since GPS epoch (1980-01-06 00:00:00 GPST)
+
+    Returns:
+        Tuple of (year, month, day, hour, minute, second) where:
+        - year, month, day: Calendar date
+        - hour, minute: Time components
+        - second: Seconds with fractional part
+    """
+    week, tow = abs_seconds_to_gps_week_tow(t_abs)
+    return gps_tow_to_calendar(tow, week)
+
+
+def to_internal(t_abs: float, internal_epoch: int) -> InternalTime:
+    """Convert absolute GPS seconds to internal time.
+
+    Args:
+        t_abs: Absolute GPS seconds since GPS epoch
+        internal_epoch: Internal epoch in seconds since GPS epoch
+
+    Returns:
+        InternalTime (offset in seconds from internal_epoch)
+    """
+    return t_abs - internal_epoch
+
+
+def from_internal(t: InternalTime, internal_epoch: int) -> float:
+    """Convert internal time to absolute GPS seconds.
+
+    Args:
+        t: InternalTime (offset in seconds from internal_epoch)
+        internal_epoch: Internal epoch in seconds since GPS epoch
+
+    Returns:
+        Absolute GPS seconds since GPS epoch
+    """
+    return t + internal_epoch
+
+
+def internal_ms_tick(t: InternalTime) -> int:
+    """Convert InternalTime to nearest-millisecond integer key.
+
+    This is useful for matching/grouping epochs that are conceptually
+    millisecond-aligned but may have slight float representation differences.
+
+    Args:
+        t: InternalTime in seconds
+
+    Returns:
+        Integer millisecond tick (nearest-ms)
+    """
+    return int(round(t * 1000.0))
+
+
+def create_internal_epoch_from_abs(t_abs: float) -> InternalEpoch:
+    """Create an internal epoch from an absolute GPS time.
+
+    Rounds down to the nearest integer second.
+
+    Args:
+        t_abs: Absolute GPS seconds since GPS epoch
+
+    Returns:
+        InternalEpoch (integer seconds since GPS epoch)
+    """
+    return int(t_abs)
+
+
+def create_internal_epoch_from_week_tow(week: int, tow_s: float) -> InternalEpoch:
+    """Create an internal epoch from GPS week and time-of-week.
+
+    Rounds down to the nearest integer second.
+
+    Args:
+        week: GPS week number
+        tow_s: Time of week in seconds
+
+    Returns:
+        InternalEpoch (integer seconds since GPS epoch)
+    """
+    t_abs = gps_week_tow_to_abs_seconds(week, tow_s)
+    return int(t_abs)
+
+
+def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], InternalEpoch]:
     """Parse .ubx file and extract navigation and raw measurement epoch data.
+
+    Extracts internal_epoch from the first NAV-TIMEGPS message and converts
+    all timestamps to InternalTime representation for monotonicity across
+    week boundaries.
 
     Args:
         ubx_stream: Binary stream containing u-blox protocol messages
 
     Returns:
-        Tuple of (nav_epochs, raw_epochs)
+        Tuple of (nav_epochs, raw_epochs, internal_epoch) where:
+        - nav_epochs: List of NavEpoch with times in InternalTime
+        - raw_epochs: List of RawEpoch with times in InternalTime
+        - internal_epoch: InternalEpoch (integer seconds since GPS epoch) used as reference
     """
-    nav_epochs: list[NavEpoch] = []
-    raw_epochs: list[RawEpoch] = []
+    paired_nav_epochs: list[tuple[int, int, float, float, float]] = []  # (itow, week, gps_tow, clk_bias, clk_drift)
+    raw_epochs_raw: list[tuple[int, float, bool]] = []  # (week, rcv_tow, reset_flag)
 
-    # Buffers for pairing NAV-CLOCK and NAV-TIMEGPS by iTOW
+    # Buffers for pairing NAV-CLOCK and NAV-TIMEGPS by iTOW.
+    # We pair as we parse to handle week boundaries correctly:
+    # - When we see both messages for an iTOW, create a paired entry and delete the buffers
+    # - This prevents later-week duplicates (same iTOW) from overwriting earlier entries
     nav_clock_by_itow: dict[int, tuple[float, float]] = {}  # iTOW -> (clk_bias, clk_drift)
-    nav_timegps_by_itow: dict[int, float] = {}  # iTOW -> gps_tow
+    nav_timegps_by_itow: dict[int, tuple[int, float]] = {}  # iTOW -> (week, gps_tow)
+    first_nav_timegps: tuple[int, float] | None = None
 
     data = ubx_stream.read()
     i = 0
@@ -244,13 +414,20 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch]]:
             if length >= 16:
                 rcv_tow, week, leap_s, num_meas, rec_stat = struct.unpack('<dHbbB', payload[:13])
                 reset_flag = bool(rec_stat & 0x02)
-                raw_epochs.append(RawEpoch(rcv_tow=rcv_tow, week=week, reset_flag=reset_flag))
+                raw_epochs_raw.append((week, rcv_tow, reset_flag))
 
         elif msg_class == 0x01 and msg_id == 0x20:  # NAV-TIMEGPS
             if length >= 16:
                 itow, ftow, week = struct.unpack('<IiH', payload[:10])
                 gps_tow = itow / 1000.0 + ftow / 1e9
-                nav_timegps_by_itow[itow] = gps_tow
+                nav_timegps_by_itow[itow] = (week, gps_tow)
+                if first_nav_timegps is None:
+                    first_nav_timegps = (week, gps_tow)
+
+                # Pair immediately if we also have NAV-CLOCK for this iTOW
+                if itow in nav_clock_by_itow:
+                    clk_bias, clk_drift = nav_clock_by_itow.pop(itow)
+                    paired_nav_epochs.append((itow, week, gps_tow, clk_bias, clk_drift))
 
         elif msg_class == 0x01 and msg_id == 0x22:  # NAV-CLOCK
             if length >= 20:
@@ -259,39 +436,61 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch]]:
                 clk_drift = clk_d / 1e9
                 nav_clock_by_itow[itow] = (clk_bias, clk_drift)
 
+                # Pair immediately if we also have NAV-TIMEGPS for this iTOW
+                if itow in nav_timegps_by_itow:
+                    week, gps_tow = nav_timegps_by_itow.pop(itow)
+                    paired_nav_epochs.append((itow, week, gps_tow, clk_bias, clk_drift))
+
         i = msg_end
 
-    # Pair NAV-CLOCK and NAV-TIMEGPS by iTOW
-    for itow in sorted(set(nav_clock_by_itow.keys()) & set(nav_timegps_by_itow.keys())):
-        clk_bias, clk_drift = nav_clock_by_itow[itow]
-        gps_tow = nav_timegps_by_itow[itow]
+    # Create internal_epoch from first NAV-TIMEGPS
+    if first_nav_timegps is None:
+        raise ValueError("No NAV-TIMEGPS messages found in UBX file")
+
+    internal_epoch = create_internal_epoch_from_week_tow(first_nav_timegps[0], first_nav_timegps[1])
+
+    # Convert paired nav epochs to InternalTime
+    nav_epochs: list[NavEpoch] = []
+    for itow, week, gps_tow, clk_bias, clk_drift in paired_nav_epochs:
+        # Convert GPS time to absolute seconds, then to InternalTime
+        t_abs = gps_week_tow_to_abs_seconds(week, gps_tow)
+        t_gps = to_internal(t_abs, internal_epoch)
 
         nav_epochs.append(NavEpoch(
             itow_ms=itow,
-            gps_tow=gps_tow,
+            t_gps=t_gps,
             clk_bias=clk_bias,
             clk_drift=clk_drift,
         ))
 
-    return nav_epochs, raw_epochs
+    # Convert raw epochs to InternalTime
+    raw_epochs: list[RawEpoch] = []
+    for week, rcv_tow, reset_flag in raw_epochs_raw:
+        t_rcv_abs = gps_week_tow_to_abs_seconds(week, rcv_tow)
+        t_rcv = to_internal(t_rcv_abs, internal_epoch)
+        raw_epochs.append(RawEpoch(t_rcv=t_rcv, reset_flag=reset_flag))
+
+    return nav_epochs, raw_epochs, internal_epoch
 
 
 def detect_resets(
     nav_epochs: list[NavEpoch],
     raw_epochs: list[RawEpoch],
-) -> list[float]:
+) -> list[InternalTime]:
     """Detect clock resets from navigation and raw epoch data.
 
+    Works in InternalTime representation for monotonicity across week boundaries.
+
     Returns:
-        List of receiver-time instants (TOW) at which resets occurred (sorted).
+        List of receiver-time instants (in InternalTime) at which resets occurred (sorted).
     """
-    reset_t_rcvr: list[float] = []
+    reset_t_internal: list[InternalTime] = []
 
     # Check raw epochs for reset flags
     for raw_epoch in raw_epochs:
         if raw_epoch.reset_flag:
-            if not any(abs(t - raw_epoch.rcv_tow) < 0.0001 for t in reset_t_rcvr):
-                reset_t_rcvr.append(raw_epoch.rcv_tow)
+            if not any(abs(t - raw_epoch.t_rcv) < 0.0001 for t in reset_t_internal):
+                reset_t_internal.append(raw_epoch.t_rcv)
 
     # Check nav epochs for discontinuities in t_rcvr sequence
     for i in range(1, len(nav_epochs)):
@@ -304,25 +503,25 @@ def detect_resets(
 
         if DISCONTINUITY_THRESHOLD <= abs(delta_from_nearest_second) <= DISCONTINUITY_MAX:
             reset_instant = curr_epoch.t_rcvr
-            if not any(abs(t - reset_instant) < 0.0001 for t in reset_t_rcvr):
-                reset_t_rcvr.append(reset_instant)
+            if not any(abs(t - reset_instant) < 0.0001 for t in reset_t_internal):
+                reset_t_internal.append(reset_instant)
 
-    return sorted(reset_t_rcvr)
+    return sorted(reset_t_internal)
 
 
 def interpolate_clk_bias(
-    t_rcvr_target: float,
+    t_rcvr_target: InternalTime,
     nav_epochs: list[NavEpoch],
-    reset_t_rcvr: list[float],
+    reset_t_internal: list[InternalTime],
 ) -> float:
     """Interpolate clock bias at a receiver time.
 
-    Uses the same algorithm as fixobstime.py.
+    Works in InternalTime representation for monotonicity across week boundaries.
 
     Args:
-        t_rcvr_target: Receiver time (TOW) at which to interpolate
+        t_rcvr_target: Receiver time (in InternalTime) at which to interpolate
         nav_epochs: Sorted list of navigation epochs
-        reset_t_rcvr: Sorted list of reset times (TOW)
+        reset_t_internal: Sorted list of reset times (in InternalTime)
 
     Returns:
         Interpolated clock bias in seconds
@@ -338,7 +537,7 @@ def interpolate_clk_bias(
     # Key by list identity: run() passes the same nav_epochs list each time.
     if not hasattr(interpolate_clk_bias, "_t_rcvr_cache"):
         setattr(interpolate_clk_bias, "_t_rcvr_cache", {})
-    t_rcvr_cache: dict[int, list[float]] = getattr(interpolate_clk_bias, "_t_rcvr_cache")
+    t_rcvr_cache: dict[int, list[InternalTime]] = getattr(interpolate_clk_bias, "_t_rcvr_cache")
 
     cache_key = id(nav_epochs)
     t_values = t_rcvr_cache.get(cache_key)
@@ -359,14 +558,14 @@ def interpolate_clk_bias(
     prev_epoch = nav_epochs[idx - 1] if idx > 0 else None
     next_epoch = nav_epochs[idx] if idx < len(nav_epochs) else None
 
-    def crosses_reset_inclusive_end(t_start: float, t_end: float) -> bool:
+    def crosses_reset_inclusive_end(t_start: InternalTime, t_end: InternalTime) -> bool:
         """Check if (t_start, t_end] contains any reset instant.
 
         Resets are recorded at the receiver-time instant *after* a discrete step.
         A sample exactly at a reset instant is therefore part of the *post-reset*
         segment and must not be used to interpolate values in the pre-reset segment.
         """
-        for reset_t in reset_t_rcvr:
+        for reset_t in reset_t_internal:
             if t_start < reset_t <= t_end:
                 return True
         return False
@@ -395,7 +594,7 @@ def interpolate_clk_bias(
         return next_epoch.clk_bias + next_epoch.clk_drift * dt
 
     raise ValueError(
-        f"Cannot interpolate clock bias at t_rcvr={t_rcvr_target}: "
+        f"Cannot interpolate clock bias at t_rcvr_target={t_rcvr_target}: "
         f"all candidates cross reset boundaries"
     )
 
@@ -511,26 +710,36 @@ def find_nearest_index(x: float, sorted_values: list[float]) -> int:
     return before
 
 
-def match_raw_epoch_by_tow_ms(
-    tow_label: float,
-    raw_by_ms: dict[int, RawEpoch],
-) -> RawEpoch:
-    """Match a CLK epoch label to RXM-RAWX by integer-millisecond time tag.
+def match_raw_epoch_by_internal_ms_tick(
+    ms_tick: int,
+    raw_by_ms: dict[int, tuple[RawEpoch, InternalTime]],
+) -> tuple[RawEpoch, InternalTime]:
+    """Match a CLK epoch to RXM-RAWX by InternalTime millisecond tick.
 
-    The CLK epoch labels should correspond to measurement epochs, and RXM-RAWX
-    rcvTow is the authoritative measurement time tag. We match by rounding both
-    to the nearest millisecond and requiring an exact millisecond match.
+    Uses InternalTime millisecond ticks for matching, which are monotonic across
+    GPS week boundaries. Both CLK and RXM-RAWX epochs are rounded to the nearest
+    millisecond and matched by exact tick value.
+
+    Args:
+        ms_tick: InternalTime millisecond tick (from internal_ms_tick())
+        raw_by_ms: Dictionary of RawEpoch entries keyed by InternalTime ms tick
+
+    Returns:
+        Tuple of (raw_epoch, t_rcvr_internal) where t_rcvr_internal is the receiver
+        time in InternalTime representation.
+
+    Raises:
+        ValueError: If no matching RXM-RAWX epoch is found or dict is empty.
     """
     if not raw_by_ms:
         raise ValueError("No RXM-RAWX epochs available")
 
-    tow_ms = seconds_to_ms(tow_label)
-    raw_epoch = raw_by_ms.get(tow_ms)
-    if raw_epoch is None:
+    result = raw_by_ms.get(ms_tick)
+    if result is None:
         raise ValueError(
-            f"No RXM-RAWX epoch matching CLK tow={tow_label:.6f} (tow_ms={tow_ms})"
+            f"No RXM-RAWX epoch matching internal ms_tick={ms_tick}"
         )
-    return raw_epoch
+    return result
 
 
 def estimate_measurement_epoch_offset(
@@ -569,32 +778,40 @@ def run(
 ) -> None:
     """Process UBX and CLK data, call on_result for each epoch.
 
+    Uses InternalTime representation for all time computations, including
+    epoch matching, interpolation, and reset detection. This ensures correct
+    handling across GPS week boundaries where GPS TOW values repeat.
+
     Args:
         ubx_file: Binary stream containing u-blox protocol messages
         clk_file: Text stream containing PPP clock solution (RINEX clock format)
         on_result: Callback called with (error_seconds, timestamp_rfc3339) for each epoch
     """
-    # Parse UBX data
-    nav_epochs, raw_epochs = parse_ubx(ubx_file)
+    # Parse UBX data (includes internal_epoch)
+    try:
+        nav_epochs, raw_epochs, internal_epoch = parse_ubx(ubx_file)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return
 
     if not nav_epochs:
         print("Error: No navigation epochs found in UBX file", file=sys.stderr)
         return
 
-    # Sort nav_epochs by t_rcvr
+    # Sort nav_epochs by t_rcvr (in InternalTime)
     nav_epochs_sorted = sorted(nav_epochs, key=lambda e: e.t_rcvr)
     nav_t_rcvr_sorted = [e.t_rcvr for e in nav_epochs_sorted]
 
-    raw_epochs_sorted = sorted(raw_epochs, key=lambda e: e.rcv_tow)
-    raw_by_ms: dict[int, RawEpoch] = {}
+    # Build raw epoch lookup by InternalTime millisecond tick (monotonic across week boundaries)
+    raw_epochs_sorted = sorted(raw_epochs, key=lambda e: e.t_rcv)
+    raw_by_ms: dict[int, tuple[RawEpoch, InternalTime]] = {}
     for raw_epoch in raw_epochs_sorted:
-        raw_by_ms.setdefault(seconds_to_ms(raw_epoch.rcv_tow), raw_epoch)
+        # Key by internal_ms_tick for monotonicity across week boundaries
+        ms_tick = internal_ms_tick(raw_epoch.t_rcv)
+        raw_by_ms.setdefault(ms_tick, (raw_epoch, raw_epoch.t_rcv))
 
-    # Detect clock resets
-    reset_t_rcvr = detect_resets(nav_epochs, raw_epochs)
-
-    # Get GPS week from first nav epoch (for week rollover handling)
-    # Actually we get week from each CLK line
+    # Detect clock resets (returns InternalTime instants)
+    reset_t_internal = detect_resets(nav_epochs, raw_epochs)
 
     # Skip CLK header
     for line in clk_file:
@@ -610,16 +827,21 @@ def run(
             week, tow, clock_offset = parse_clk_line(line)
 
             # The CLK epoch time corresponds to the measurement epoch label (from the .obs/.clk).
-            # Use RXM-RAWX rcv_tow to anchor the receiver-time tag of that measurement epoch.
-            raw_epoch = match_raw_epoch_by_tow_ms(tow, raw_by_ms)
-            t_rcvr_meas = raw_epoch.rcv_tow
+            # Convert CLK epoch to InternalTime for matching across week boundaries.
+            t_clk_abs = gps_week_tow_to_abs_seconds(week, tow)
+            t_clk_internal = to_internal(t_clk_abs, internal_epoch)
+            ms_tick_clk = internal_ms_tick(t_clk_internal)
+
+            # Match by InternalTime millisecond tick (monotonic across week boundaries).
+            raw_epoch, t_rcvr_meas = match_raw_epoch_by_internal_ms_tick(ms_tick_clk, raw_by_ms)
 
             # Estimate the measurement-vs-nav epoch offset using nav receiver-time tags.
+            # Work entirely in InternalTime space.
             meas_offset = estimate_measurement_epoch_offset(t_rcvr_meas, nav_t_rcvr_sorted)
             t_rcvr_nav = t_rcvr_meas - meas_offset
 
             # Interpolate clk_bias at the corresponding nav epoch receiver time
-            clk_bias = interpolate_clk_bias(t_rcvr_nav, nav_epochs_sorted, reset_t_rcvr)
+            clk_bias = interpolate_clk_bias(t_rcvr_nav, nav_epochs_sorted, reset_t_internal)
 
             # Convert PPP's clock offset from the measurement time label to the nav epoch time.
             clock_offset_corrected = clock_offset - meas_offset
@@ -627,7 +849,7 @@ def run(
             # PPS error estimate (excluding quantization)
             error = clk_bias - clock_offset_corrected
 
-            # Format output
+            # Format output using the CLK line timestamp directly
             t_read = format_rfc3339(week, tow)
             on_result(error, t_read)
 
