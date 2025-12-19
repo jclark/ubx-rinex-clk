@@ -1,5 +1,6 @@
 {
-  "commit": {
-    "appendCoauthoredBy": false
+  "attribution": {
+    "commit": "",
+    "pr": ""
   }
 }
