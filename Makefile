@@ -1,13 +1,14 @@
-PYTHON_FILES=fixobstime.py ubxfixclk.py
+SRC_FILES=fixobstime.py ubxfixclk.py
+TEST_FILES=tests/test_fixobstime.py tests/test_ubxfixclk.py
 
 lint:
-	.venv/bin/ruff check $(PYTHON_FILES)
+	.venv/bin/ruff check $(SRC_FILES)
 
 typecheck:
-	.venv/bin/mypy $(PYTHON_FILES) tests/
+	.venv/bin/mypy $(SRC_FILES) $(TEST_FILES)
 
 test:
-	.venv/bin/pytest tests/
+	.venv/bin/pytest $(TEST_FILES)
 
 check: lint typecheck test
 
