@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Compute PPS timing error from UBX and PPP clock data.
+"""Compute receiver time-solution error from UBX and PPP clock data.
 
 This tool combines:
 - PPP clock solution (.clk file) providing clock offset at measurement epochs
 - UBX binary data providing the receiver's real-time clock bias estimate
 
-to compute PPS timing errors.
+to compute the receiver's GPS time-solution error (estimated minus true).
 """
 
 import argparse
@@ -798,7 +798,8 @@ def run(
     Args:
         ubx_file: Binary stream containing u-blox protocol messages
         clk_file: Text stream containing PPP clock solution (RINEX clock format)
-        on_result: Callback called with (error_seconds, timestamp_rfc3339) for each epoch
+        on_result: Callback called with (error_seconds, timestamp_rfc3339) for each epoch,
+            where error_seconds is the GPS time-solution error (estimated minus true)
     """
     # Parse UBX data (includes internal_epoch)
     try:
@@ -859,8 +860,10 @@ def run(
             # Convert PPP's clock offset from the measurement time label to the nav epoch time.
             clock_offset_corrected = clock_offset - meas_offset
 
-            # PPS error estimate (excluding quantization)
-            error = clk_bias - clock_offset_corrected
+            # Timing error estimate (excluding quantization)
+            # Use the same sign convention as the .clk clock offset:
+            #   positive means the receiver's estimated GPS time is ahead of true time.
+            error = clock_offset_corrected - clk_bias
 
             # Format output using the CLK line timestamp directly
             t_read = format_rfc3339(week, tow)
@@ -874,7 +877,7 @@ def run(
 def main(argv: list[str]) -> None:
     """Main entry point."""
     parser = argparse.ArgumentParser(
-        description="Compute PPS timing error from UBX and PPP clock data."
+        description="Compute receiver GPS time-solution error from UBX and PPP clock data."
     )
     parser.add_argument("ubx_file", help="Input .ubx file")
     parser.add_argument("clk_file", help="Input .clk file from PPP (RINEX clock format)")

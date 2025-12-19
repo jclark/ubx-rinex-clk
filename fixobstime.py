@@ -4,7 +4,7 @@ Pre-correct RINEX observation timestamps from receiver time to estimated GPS tim
 
 This program corrects RINEX observation epoch timestamps from receiver local time (t_R)
 to the receiver's estimated GPS time (t_G_est), so that PPP-reported station clock offsets
-directly reflect t_G_est - t_G_true (the GPS-time estimation error that drives PPS timing error).
+directly reflect t_G_est - t_G_true (the GPS time-solution error that drives PPS timing).
 """
 
 import argparse

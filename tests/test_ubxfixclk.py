@@ -943,7 +943,7 @@ class TestIntegration:
 
 @dataclass
 class ErrorStats:
-    """Statistics for PPS timing errors."""
+    """Statistics for time-solution error."""
 
     count: int
     max_abs: float
@@ -1028,7 +1028,7 @@ def assert_error_stats_in_range(
 
 
 class TestDatasetErrors:
-    """Integration tests for PPS error computation on real datasets."""
+    """Integration tests for time-solution error computation on real datasets."""
 
     def test_f9t_error_statistics(self) -> None:
         """Test that f9t dataset produces expected error statistics.
@@ -1056,14 +1056,14 @@ class TestDatasetErrors:
         Note: After Phase 2 InternalTime refactor, numerical precision changes slightly.
         Results remain physically meaningful with similar avg_abs and avg values.
         """
-        # Actual (post-refactor): max_abs ~254ns, avg_abs ~91.1ns, avg ~-41.6ns
+        # Actual (post-refactor): max_abs ~254ns, avg_abs ~91.1ns, avg ~+41.6ns
         assert_error_stats_in_range(
             DATA_DIR / "m8t.ubx",
             DATA_DIR / "m8t.20251217.ur.clk",
             min_count=50000,
             max_abs_range=(200e-9, 300e-9),
             avg_abs_range=(80e-9, 100e-9),
-            avg_range=(-60e-9, -20e-9),
+            avg_range=(20e-9, 60e-9),
         )
 
 
