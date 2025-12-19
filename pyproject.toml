@@ -20,9 +20,13 @@ dev = [
 strict = true
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP"]
-ignore = ["N802", "N803", "N806", "N815", "N816", "E501"]  # Allow mixedCase, long lines
+
+[tool.ruff.lint.per-file-ignores]
+"augment_ubx.py" = ["N806"]
+"fixobstime.py" = ["E501", "N802", "N803", "N806", "N815"]
+"tests/test_fixobstime.py" = ["N803", "N806"]

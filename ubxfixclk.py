@@ -345,7 +345,9 @@ def interpolate_clk_bias(
     if (
         t_values is None
         or len(t_values) != len(nav_epochs)
-        or (t_values and (t_values[0] != nav_epochs[0].t_rcvr or t_values[-1] != nav_epochs[-1].t_rcvr))
+        or (t_values and (
+            t_values[0] != nav_epochs[0].t_rcvr or t_values[-1] != nav_epochs[-1].t_rcvr
+        ))
     ):
         t_values = [e.t_rcvr for e in nav_epochs]
         t_rcvr_cache[cache_key] = t_values
