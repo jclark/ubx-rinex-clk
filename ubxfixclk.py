@@ -645,6 +645,10 @@ def main(argv: list[str]) -> None:
         "--chan", default="A->B",
         help="Channel identifier for output (default: A->B)"
     )
+    parser.add_argument(
+        "-j", "--jsonl", action="store_true",
+        help="Output in JSON Lines format (default: plain text)"
+    )
 
     args = parser.parse_args(argv)
 
@@ -659,9 +663,22 @@ def main(argv: list[str]) -> None:
         except BrokenPipeError:
             sys.exit(0)
 
+    def write_text_line(error: float, t_read: str) -> None:
+        try:
+            # Format with leading space for positive numbers to align decimal points
+            if error >= 0:
+                error_str = f" {error:.12f}"
+            else:
+                error_str = f"{error:.12f}"
+            sys.stdout.write(f"{t_read} {error_str}\n")
+        except BrokenPipeError:
+            sys.exit(0)
+
+    output_fn = write_json_line if args.jsonl else write_text_line
+
     with open(args.ubx_file, "rb") as ubx_f:
         with open(args.clk_file) as clk_f:
-            run(ubx_f, clk_f, write_json_line)
+            run(ubx_f, clk_f, output_fn)
 
 
 if __name__ == "__main__":
