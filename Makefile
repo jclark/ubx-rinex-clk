@@ -1,8 +1,10 @@
+PYTHON_FILES=fixobstime.py pps_error.py ubxfixclk.py
+
 lint:
-	.venv/bin/ruff check .
+	.venv/bin/ruff check $(PYTHON_FILES)
 
 typecheck:
-	.venv/bin/mypy fixobstime.py pps_error.py ubxfixclk.py
+	.venv/bin/mypy $(PYTHON_FILES) tests/
 
 test:
 	.venv/bin/pytest tests/
