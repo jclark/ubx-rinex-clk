@@ -415,10 +415,10 @@ def parse_clk_line(line: str) -> tuple[int, float, float]:
     parts = line.split()
 
     if len(parts) < 10:
-        raise ValueError(f"Invalid AR line: expected at least 10 fields")
+        raise ValueError("Invalid AR line: expected at least 10 fields")
 
     if parts[0] != "AR":
-        raise ValueError(f"Line does not start with 'AR'")
+        raise ValueError("Line does not start with 'AR'")
 
     try:
         year = int(parts[2])
