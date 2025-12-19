@@ -213,16 +213,16 @@ class TestNavEpoch:
 
     def test_creation(self) -> None:
         """Test NavEpoch creation."""
-        nav_epoch = NavEpoch(iTOW_ms=432000000, gpsTow=432000.5, clkBias=0.05, clkDrift=1e-9)
-        assert nav_epoch.iTOW_ms == 432000000
-        assert nav_epoch.gpsTow == 432000.5
-        assert nav_epoch.clkBias == 0.05
-        assert nav_epoch.clkDrift == 1e-9
+        nav_epoch = NavEpoch(itow_ms=432000000, gps_tow=432000.5, clk_bias=0.05, clk_drift=1e-9)
+        assert nav_epoch.itow_ms == 432000000
+        assert nav_epoch.gps_tow == 432000.5
+        assert nav_epoch.clk_bias == 0.05
+        assert nav_epoch.clk_drift == 1e-9
 
-    def test_t_R_property(self) -> None:
-        """Test t_R property computes gpsTow + clkBias."""
-        nav_epoch = NavEpoch(iTOW_ms=432000000, gpsTow=432000.0, clkBias=0.05, clkDrift=1e-9)
-        assert abs(nav_epoch.t_R - 432000.05) < 1e-9
+    def test_t_rcvr_property(self) -> None:
+        """Test t_rcvr property computes gps_tow + clk_bias."""
+        nav_epoch = NavEpoch(itow_ms=432000000, gps_tow=432000.0, clk_bias=0.05, clk_drift=1e-9)
+        assert abs(nav_epoch.t_rcvr - 432000.05) < 1e-9
 
 
 class TestRawEpoch:
@@ -230,8 +230,8 @@ class TestRawEpoch:
 
     def test_creation(self) -> None:
         """Test RawEpoch creation."""
-        raw_epoch = RawEpoch(rcvTow=432001.5, week=2295, reset_flag=True)
-        assert raw_epoch.rcvTow == 432001.5
+        raw_epoch = RawEpoch(rcv_tow=432001.5, week=2295, reset_flag=True)
+        assert raw_epoch.rcv_tow == 432001.5
         assert raw_epoch.week == 2295
         assert raw_epoch.reset_flag is True
 
@@ -258,17 +258,17 @@ class TestParseUbx:
     def test_nav_timegps_and_clock_matching(self) -> None:
         """Test that NAV-CLOCK and NAV-TIMEGPS are matched by iTOW."""
         week = 2295
-        iTOW = 432000000  # milliseconds
-        fTOW = 123456789  # nanoseconds
-        clkB = 50000000  # 50 ms in nanoseconds
-        clkD = 1000  # drift in ns/s
+        itow = 432000000  # milliseconds
+        ftow = 123456789  # nanoseconds
+        clk_b = 50000000  # 50 ms in nanoseconds
+        clk_d = 1000  # drift in ns/s
 
         # NAV-TIMEGPS (0x01, 0x20)
-        payload_timegps = struct.pack('<IiH', iTOW, fTOW, week) + b'\x00' * 6
+        payload_timegps = struct.pack('<IiH', itow, ftow, week) + b'\x00' * 6
         msg_timegps = create_ubx_message(0x01, 0x20, payload_timegps)
 
         # NAV-CLOCK (0x01, 0x22)
-        payload_clock = struct.pack('<Iii', iTOW, clkB, clkD) + b'\x00' * 8
+        payload_clock = struct.pack('<Iii', itow, clk_b, clk_d) + b'\x00' * 8
         msg_clock = create_ubx_message(0x01, 0x22, payload_clock)
 
         ubx_file = io.BytesIO(msg_timegps + msg_clock)
@@ -277,27 +277,27 @@ class TestParseUbx:
         assert len(nav_epochs) == 1
         nav_epoch = nav_epochs[0]
 
-        expected_gpsTow = iTOW / 1000.0 + fTOW / 1e9
-        expected_clk_bias = clkB / 1e9
-        expected_clk_drift = clkD / 1e9
+        expected_gps_tow = itow / 1000.0 + ftow / 1e9
+        expected_clk_bias = clk_b / 1e9
+        expected_clk_drift = clk_d / 1e9
 
-        assert nav_epoch.iTOW_ms == iTOW
-        assert abs(nav_epoch.gpsTow - expected_gpsTow) < 1e-9
-        assert abs(nav_epoch.clkBias - expected_clk_bias) < 1e-12
-        assert abs(nav_epoch.clkDrift - expected_clk_drift) < 1e-12
+        assert nav_epoch.itow_ms == itow
+        assert abs(nav_epoch.gps_tow - expected_gps_tow) < 1e-9
+        assert abs(nav_epoch.clk_bias - expected_clk_bias) < 1e-12
+        assert abs(nav_epoch.clk_drift - expected_clk_drift) < 1e-12
 
     def test_nav_clock_without_matching_timegps(self) -> None:
         """Test that NAV-CLOCK without matching NAV-TIMEGPS is ignored."""
         week = 2295
-        iTOW1 = 432000000
-        fTOW1 = 0
-        payload_timegps = struct.pack('<IiH', iTOW1, fTOW1, week) + b'\x00' * 6
+        itow1 = 432000000
+        ftow1 = 0
+        payload_timegps = struct.pack('<IiH', itow1, ftow1, week) + b'\x00' * 6
         msg_timegps = create_ubx_message(0x01, 0x20, payload_timegps)
 
-        iTOW2 = 433000000  # Different iTOW
-        clkB = 50000000
-        clkD = 1000
-        payload_clock = struct.pack('<Iii', iTOW2, clkB, clkD) + b'\x00' * 8
+        itow2 = 433000000  # Different iTOW
+        clk_b = 50000000
+        clk_d = 1000
+        payload_clock = struct.pack('<Iii', itow2, clk_b, clk_d) + b'\x00' * 8
         msg_clock = create_ubx_message(0x01, 0x22, payload_clock)
 
         ubx_file = io.BytesIO(msg_timegps + msg_clock)
@@ -312,14 +312,14 @@ class TestParseUbx:
         messages = b''
 
         for i in range(3):
-            iTOW = 432000000 + i * 1000  # 1 second apart
-            fTOW = 0
-            clkB = 50000000 + i * 1000000
+            itow = 432000000 + i * 1000  # 1 second apart
+            ftow = 0
+            clk_b = 50000000 + i * 1000000
 
-            payload_timegps = struct.pack('<IiH', iTOW, fTOW, week) + b'\x00' * 6
+            payload_timegps = struct.pack('<IiH', itow, ftow, week) + b'\x00' * 6
             msg_timegps = create_ubx_message(0x01, 0x20, payload_timegps)
 
-            payload_clock = struct.pack('<Iii', iTOW, clkB, 1000) + b'\x00' * 8
+            payload_clock = struct.pack('<Iii', itow, clk_b, 1000) + b'\x00' * 8
             msg_clock = create_ubx_message(0x01, 0x22, payload_clock)
 
             messages += msg_timegps + msg_clock
@@ -332,16 +332,16 @@ class TestParseUbx:
     def test_rxm_rawx_parsing(self) -> None:
         """Test RXM-RAWX message parsing."""
         week = 2295
-        rcvTow = 432001.5
-        recStat_no_reset = 0x00
-        recStat_with_reset = 0x02
+        rcv_tow = 432001.5
+        rec_stat_no_reset = 0x00
+        rec_stat_with_reset = 0x02
 
         # RXM-RAWX without reset
-        payload_rawx1 = struct.pack('<dHbBB', rcvTow, week, 18, 0, recStat_no_reset) + b'\x00' * 100
+        payload_rawx1 = struct.pack('<dHbBB', rcv_tow, week, 18, 0, rec_stat_no_reset) + b'\x00' * 100
         msg_rawx1 = create_ubx_message(0x02, 0x15, payload_rawx1)
 
         # RXM-RAWX with reset
-        payload_rawx2 = struct.pack('<dHbBB', rcvTow + 1.0, week, 18, 0, recStat_with_reset) + b'\x00' * 100
+        payload_rawx2 = struct.pack('<dHbBB', rcv_tow + 1.0, week, 18, 0, rec_stat_with_reset) + b'\x00' * 100
         msg_rawx2 = create_ubx_message(0x02, 0x15, payload_rawx2)
 
         ubx_file = io.BytesIO(msg_rawx1 + msg_rawx2)
@@ -350,23 +350,23 @@ class TestParseUbx:
         assert len(raw_epochs) == 2
         assert raw_epochs[0].reset_flag is False
         assert raw_epochs[1].reset_flag is True
-        assert abs(raw_epochs[0].rcvTow - rcvTow) < 1e-9
-        assert abs(raw_epochs[1].rcvTow - (rcvTow + 1.0)) < 1e-9
+        assert abs(raw_epochs[0].rcv_tow - rcv_tow) < 1e-9
+        assert abs(raw_epochs[1].rcv_tow - (rcv_tow + 1.0)) < 1e-9
 
     def test_invalid_sync_bytes_skipped(self) -> None:
         """Test that invalid sync bytes are skipped."""
         garbage = b'\x00\x01\x02\x03\x04\x05'
 
         week = 2295
-        iTOW = 432000000
-        fTOW = 0
-        clkB = 50000000
-        clkD = 1000
+        itow = 432000000
+        ftow = 0
+        clk_b = 50000000
+        clk_d = 1000
 
-        payload_timegps = struct.pack('<IiH', iTOW, fTOW, week) + b'\x00' * 6
+        payload_timegps = struct.pack('<IiH', itow, ftow, week) + b'\x00' * 6
         msg_timegps = create_ubx_message(0x01, 0x20, payload_timegps)
 
-        payload_clock = struct.pack('<Iii', iTOW, clkB, clkD) + b'\x00' * 8
+        payload_clock = struct.pack('<Iii', itow, clk_b, clk_d) + b'\x00' * 8
         msg_clock = create_ubx_message(0x01, 0x22, payload_clock)
 
         ubx_file = io.BytesIO(garbage + msg_timegps + msg_clock)
@@ -378,9 +378,9 @@ class TestParseUbx:
     def test_invalid_checksum_skipped(self) -> None:
         """Test that messages with invalid checksums are skipped."""
         week = 2295
-        iTOW = 432000000
-        fTOW = 0
-        payload_timegps = struct.pack('<IiH', iTOW, fTOW, week) + b'\x00' * 6
+        itow = 432000000
+        ftow = 0
+        payload_timegps = struct.pack('<IiH', itow, ftow, week) + b'\x00' * 6
 
         # Manually construct message with bad checksum
         msg = b'\xb5\x62'
@@ -389,9 +389,9 @@ class TestParseUbx:
         msg += b'\xFF\xFF'  # Bad checksum
 
         # Add a valid message after
-        clkB = 50000000
-        clkD = 1000
-        payload_clock = struct.pack('<Iii', iTOW, clkB, clkD) + b'\x00' * 8
+        clk_b = 50000000
+        clk_d = 1000
+        payload_clock = struct.pack('<Iii', itow, clk_b, clk_d) + b'\x00' * 8
         valid_timegps = create_ubx_message(0x01, 0x20, payload_timegps)
         valid_clock = create_ubx_message(0x01, 0x22, payload_clock)
 
@@ -411,23 +411,23 @@ class TestParseUbx:
     def test_negative_clock_bias(self) -> None:
         """Test parsing with negative clock bias."""
         week = 2295
-        iTOW = 432000000
-        fTOW = 0
-        clkB = -25000000  # -25 ms
-        clkD = -500
+        itow = 432000000
+        ftow = 0
+        clk_b = -25000000  # -25 ms
+        clk_d = -500
 
-        payload_timegps = struct.pack('<IiH', iTOW, fTOW, week) + b'\x00' * 6
+        payload_timegps = struct.pack('<IiH', itow, ftow, week) + b'\x00' * 6
         msg_timegps = create_ubx_message(0x01, 0x20, payload_timegps)
 
-        payload_clock = struct.pack('<Iii', iTOW, clkB, clkD) + b'\x00' * 8
+        payload_clock = struct.pack('<Iii', itow, clk_b, clk_d) + b'\x00' * 8
         msg_clock = create_ubx_message(0x01, 0x22, payload_clock)
 
         ubx_file = io.BytesIO(msg_timegps + msg_clock)
         nav_epochs, raw_epochs = parse_ubx(ubx_file)
 
         assert len(nav_epochs) == 1
-        assert nav_epochs[0].clkBias < 0
-        assert abs(nav_epochs[0].clkBias - (clkB / 1e9)) < 1e-12
+        assert nav_epochs[0].clk_bias < 0
+        assert abs(nav_epochs[0].clk_bias - (clk_b / 1e9)) < 1e-12
 
 
 class TestDetectResets:
@@ -436,9 +436,9 @@ class TestDetectResets:
     def test_no_resets_continuous_sequence(self) -> None:
         """Test that continuous sequence returns empty list."""
         nav_epochs = [
-            NavEpoch(iTOW_ms=0, gpsTow=0.0, clkBias=0.050, clkDrift=1e-9),
-            NavEpoch(iTOW_ms=1000, gpsTow=1.0, clkBias=0.050, clkDrift=1e-9),
-            NavEpoch(iTOW_ms=2000, gpsTow=2.0, clkBias=0.050, clkDrift=1e-9),
+            NavEpoch(itow_ms=0, gps_tow=0.0, clk_bias=0.050, clk_drift=1e-9),
+            NavEpoch(itow_ms=1000, gps_tow=1.0, clk_bias=0.050, clk_drift=1e-9),
+            NavEpoch(itow_ms=2000, gps_tow=2.0, clk_bias=0.050, clk_drift=1e-9),
         ]
         raw_epochs: list[RawEpoch] = []
 
@@ -448,13 +448,13 @@ class TestDetectResets:
     def test_reset_flag_in_raw_epoch(self) -> None:
         """Test that reset flag in RawEpoch is detected."""
         nav_epochs = [
-            NavEpoch(iTOW_ms=0, gpsTow=0.0, clkBias=0.050, clkDrift=1e-9),
-            NavEpoch(iTOW_ms=1000, gpsTow=1.0, clkBias=0.050, clkDrift=1e-9),
+            NavEpoch(itow_ms=0, gps_tow=0.0, clk_bias=0.050, clk_drift=1e-9),
+            NavEpoch(itow_ms=1000, gps_tow=1.0, clk_bias=0.050, clk_drift=1e-9),
         ]
 
         raw_epochs = [
-            RawEpoch(rcvTow=0.5, week=2295, reset_flag=False),
-            RawEpoch(rcvTow=1.5, week=2295, reset_flag=True),
+            RawEpoch(rcv_tow=0.5, week=2295, reset_flag=False),
+            RawEpoch(rcv_tow=1.5, week=2295, reset_flag=True),
         ]
 
         resets = detect_resets(nav_epochs, raw_epochs)
@@ -465,9 +465,9 @@ class TestDetectResets:
         nav_epochs: list[NavEpoch] = []
 
         raw_epochs = [
-            RawEpoch(rcvTow=0.5, week=2295, reset_flag=True),
-            RawEpoch(rcvTow=1.5, week=2295, reset_flag=True),
-            RawEpoch(rcvTow=2.5, week=2295, reset_flag=True),
+            RawEpoch(rcv_tow=0.5, week=2295, reset_flag=True),
+            RawEpoch(rcv_tow=1.5, week=2295, reset_flag=True),
+            RawEpoch(rcv_tow=2.5, week=2295, reset_flag=True),
         ]
 
         resets = detect_resets(nav_epochs, raw_epochs)
@@ -475,26 +475,26 @@ class TestDetectResets:
 
     def test_discontinuity_detected(self) -> None:
         """Test detection of ~1ms discontinuity in nav data."""
-        # t_R = gpsTow + clkBias
-        # Create discontinuity: t_R jumps by ~1ms more than expected
+        # t_rcvr = gps_tow + clk_bias
+        # Create discontinuity: t_rcvr jumps by ~1ms more than expected
         nav_epochs = [
-            NavEpoch(iTOW_ms=0, gpsTow=0.0, clkBias=0.050, clkDrift=1e-9),  # t_R = 0.050
-            NavEpoch(iTOW_ms=1000, gpsTow=1.0, clkBias=0.050, clkDrift=1e-9),  # t_R = 1.050
-            NavEpoch(iTOW_ms=2000, gpsTow=2.0, clkBias=0.051, clkDrift=1e-9),  # t_R = 2.051 (1ms jump in bias)
+            NavEpoch(itow_ms=0, gps_tow=0.0, clk_bias=0.050, clk_drift=1e-9),  # t_rcvr = 0.050
+            NavEpoch(itow_ms=1000, gps_tow=1.0, clk_bias=0.050, clk_drift=1e-9),  # t_rcvr = 1.050
+            NavEpoch(itow_ms=2000, gps_tow=2.0, clk_bias=0.051, clk_drift=1e-9),  # t_rcvr = 2.051 (1ms jump in bias)
         ]
         raw_epochs: list[RawEpoch] = []
 
         resets = detect_resets(nav_epochs, raw_epochs)
         # The discontinuity detection looks for ~1ms jumps
-        # 1ms change in clkBias should trigger detection
+        # 1ms change in clk_bias should trigger detection
         assert len(resets) == 1
 
     def test_small_discontinuity_not_detected(self) -> None:
         """Test that small discontinuities (<0.9ms) are not detected."""
         nav_epochs = [
-            NavEpoch(iTOW_ms=0, gpsTow=0.0, clkBias=0.050, clkDrift=1e-9),
-            NavEpoch(iTOW_ms=1000, gpsTow=1.0, clkBias=0.050, clkDrift=1e-9),
-            NavEpoch(iTOW_ms=2000, gpsTow=2.0, clkBias=0.0505, clkDrift=1e-9),  # 0.5ms jump
+            NavEpoch(itow_ms=0, gps_tow=0.0, clk_bias=0.050, clk_drift=1e-9),
+            NavEpoch(itow_ms=1000, gps_tow=1.0, clk_bias=0.050, clk_drift=1e-9),
+            NavEpoch(itow_ms=2000, gps_tow=2.0, clk_bias=0.0505, clk_drift=1e-9),  # 0.5ms jump
         ]
         raw_epochs: list[RawEpoch] = []
 
@@ -512,7 +512,7 @@ class TestDetectResets:
     def test_single_nav_epoch(self) -> None:
         """Test with single nav epoch (no discontinuity possible)."""
         nav_epochs = [
-            NavEpoch(iTOW_ms=0, gpsTow=0.0, clkBias=0.050, clkDrift=1e-9),
+            NavEpoch(itow_ms=0, gps_tow=0.0, clk_bias=0.050, clk_drift=1e-9),
         ]
         raw_epochs: list[RawEpoch] = []
 
@@ -524,9 +524,9 @@ class TestDetectResets:
         nav_epochs: list[NavEpoch] = []
 
         raw_epochs = [
-            RawEpoch(rcvTow=2.5, week=2295, reset_flag=True),
-            RawEpoch(rcvTow=0.5, week=2295, reset_flag=True),
-            RawEpoch(rcvTow=1.5, week=2295, reset_flag=True),
+            RawEpoch(rcv_tow=2.5, week=2295, reset_flag=True),
+            RawEpoch(rcv_tow=0.5, week=2295, reset_flag=True),
+            RawEpoch(rcv_tow=1.5, week=2295, reset_flag=True),
         ]
 
         resets = detect_resets(nav_epochs, raw_epochs)
@@ -611,12 +611,12 @@ class TestInterpolateClkBias:
     def test_two_sample_interpolation_midpoint(self) -> None:
         """Test two-sample linear interpolation at the midpoint."""
         nav_epochs = [
-            NavEpoch(iTOW_ms=0, gpsTow=0.0, clkBias=0.050, clkDrift=1e-9),  # t_R = 0.050
-            NavEpoch(iTOW_ms=2000, gpsTow=2.0, clkBias=0.060, clkDrift=1e-9),  # t_R = 2.060
+            NavEpoch(itow_ms=0, gps_tow=0.0, clk_bias=0.050, clk_drift=1e-9),  # t_rcvr = 0.050
+            NavEpoch(itow_ms=2000, gps_tow=2.0, clk_bias=0.060, clk_drift=1e-9),  # t_rcvr = 2.060
         ]
         resets: list[float] = []
 
-        # Interpolate at midpoint t_R = 1.055
+        # Interpolate at midpoint t_rcvr = 1.055
         t_target = 1.055
         clk_bias = interpolate_clk_bias(t_target, nav_epochs, resets)
 
@@ -626,8 +626,8 @@ class TestInterpolateClkBias:
     def test_interpolation_at_sample_point(self) -> None:
         """Test interpolation exactly at a sample point."""
         nav_epochs = [
-            NavEpoch(iTOW_ms=0, gpsTow=0.0, clkBias=0.050, clkDrift=1e-9),  # t_R = 0.050
-            NavEpoch(iTOW_ms=2000, gpsTow=2.0, clkBias=0.060, clkDrift=1e-9),  # t_R = 2.060
+            NavEpoch(itow_ms=0, gps_tow=0.0, clk_bias=0.050, clk_drift=1e-9),  # t_rcvr = 0.050
+            NavEpoch(itow_ms=2000, gps_tow=2.0, clk_bias=0.060, clk_drift=1e-9),  # t_rcvr = 2.060
         ]
         resets: list[float] = []
 
@@ -636,13 +636,13 @@ class TestInterpolateClkBias:
         assert abs(clk_bias - 0.050) < 1e-9
 
     def test_one_sample_propagation_forward(self) -> None:
-        """Test one-sample propagation forward using clkDrift."""
+        """Test one-sample propagation forward using clk_drift."""
         nav_epochs = [
-            NavEpoch(iTOW_ms=0, gpsTow=0.0, clkBias=0.050, clkDrift=1e-6),  # t_R = 0.050
+            NavEpoch(itow_ms=0, gps_tow=0.0, clk_bias=0.050, clk_drift=1e-6),  # t_rcvr = 0.050
         ]
         resets: list[float] = []
 
-        # Propagate forward 10 seconds from t_R
+        # Propagate forward 10 seconds from t_rcvr
         t_target = 10.050
         clk_bias = interpolate_clk_bias(t_target, nav_epochs, resets)
 
@@ -653,10 +653,10 @@ class TestInterpolateClkBias:
     def test_reset_boundary_respected(self) -> None:
         """Test that interpolation respects reset boundaries."""
         nav_epochs = [
-            NavEpoch(iTOW_ms=0, gpsTow=0.0, clkBias=0.050, clkDrift=1e-9),  # t_R = 0.050
-            NavEpoch(iTOW_ms=2000, gpsTow=2.0, clkBias=0.060, clkDrift=1e-9),  # t_R = 2.060
+            NavEpoch(itow_ms=0, gps_tow=0.0, clk_bias=0.050, clk_drift=1e-9),  # t_rcvr = 0.050
+            NavEpoch(itow_ms=2000, gps_tow=2.0, clk_bias=0.060, clk_drift=1e-9),  # t_rcvr = 2.060
         ]
-        # Reset at t_R = 1.0 means we can't interpolate across it
+        # Reset at t_rcvr = 1.0 means we can't interpolate across it
         resets = [1.0]
 
         # Interpolate after the reset - should use second sample's drift
@@ -763,7 +763,7 @@ def assert_error_stats_in_range(
         avg_range: (min, max) bounds for mean error in seconds
     """
     if not ubx_path.exists() or not clk_path.exists():
-        pytest.skip(f"Dataset not available: {ubx_path.name}")  # type: ignore[union-attr]
+        pytest.skip(f"Dataset not available: {ubx_path.name}")
 
     stats = compute_error_stats(ubx_path, clk_path)
 

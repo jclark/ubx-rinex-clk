@@ -31,20 +31,20 @@ class NavEpoch:
     """Navigation epoch data derived from NAV-CLOCK and NAV-TIMEGPS messages.
 
     Attributes:
-        iTOW_ms: Integer time-of-week in milliseconds (from NAV-CLOCK/NAV-TIMEGPS)
-        gpsTow: GPS time-of-week in seconds (iTOW/1000 + fTOW/1e9)
-        clkBias: Receiver clock bias in seconds
-        clkDrift: Receiver clock drift in seconds/second
+        itow_ms: Integer time-of-week in milliseconds (from NAV-CLOCK/NAV-TIMEGPS)
+        gps_tow: GPS time-of-week in seconds (iTOW/1000 + fTOW/1e9)
+        clk_bias: Receiver clock bias in seconds
+        clk_drift: Receiver clock drift in seconds/second
     """
-    iTOW_ms: int
-    gpsTow: float
-    clkBias: float
-    clkDrift: float
+    itow_ms: int
+    gps_tow: float
+    clk_bias: float
+    clk_drift: float
 
     @property
-    def t_R(self) -> float:
-        """Receiver time = gpsTow + clkBias."""
-        return self.gpsTow + self.clkBias
+    def t_rcvr(self) -> float:
+        """Receiver time = gps_tow + clk_bias."""
+        return self.gps_tow + self.clk_bias
 
 
 @dataclass
@@ -52,11 +52,11 @@ class RawEpoch:
     """Raw measurement epoch data from RXM-RAWX messages.
 
     Attributes:
-        rcvTow: Receiver time-of-week in seconds
+        rcv_tow: Receiver time-of-week in seconds
         week: GPS week number
         reset_flag: Clock reset indicator from recStat bit 1
     """
-    rcvTow: float
+    rcv_tow: float
     week: int
     reset_flag: bool
 
@@ -199,8 +199,8 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch]]:
     raw_epochs: list[RawEpoch] = []
 
     # Buffers for pairing NAV-CLOCK and NAV-TIMEGPS by iTOW
-    nav_clock_by_itow: dict[int, tuple[float, float]] = {}  # iTOW -> (clkBias, clkDrift)
-    nav_timegps_by_itow: dict[int, float] = {}  # iTOW -> gpsTow
+    nav_clock_by_itow: dict[int, tuple[float, float]] = {}  # iTOW -> (clk_bias, clk_drift)
+    nav_timegps_by_itow: dict[int, float] = {}  # iTOW -> gps_tow
 
     data = ubx_stream.read()
     i = 0
@@ -238,35 +238,35 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch]]:
         # Parse message payloads
         if msg_class == 0x02 and msg_id == 0x15:  # RXM-RAWX
             if length >= 16:
-                rcvTow, week, leapS, numMeas, recStat = struct.unpack('<dHbbB', payload[:13])
-                reset_flag = bool(recStat & 0x02)
-                raw_epochs.append(RawEpoch(rcvTow=rcvTow, week=week, reset_flag=reset_flag))
+                rcv_tow, week, leap_s, num_meas, rec_stat = struct.unpack('<dHbbB', payload[:13])
+                reset_flag = bool(rec_stat & 0x02)
+                raw_epochs.append(RawEpoch(rcv_tow=rcv_tow, week=week, reset_flag=reset_flag))
 
         elif msg_class == 0x01 and msg_id == 0x20:  # NAV-TIMEGPS
             if length >= 16:
-                iTOW, fTOW, week = struct.unpack('<IiH', payload[:10])
-                gpsTow = iTOW / 1000.0 + fTOW / 1e9
-                nav_timegps_by_itow[iTOW] = gpsTow
+                itow, ftow, week = struct.unpack('<IiH', payload[:10])
+                gps_tow = itow / 1000.0 + ftow / 1e9
+                nav_timegps_by_itow[itow] = gps_tow
 
         elif msg_class == 0x01 and msg_id == 0x22:  # NAV-CLOCK
             if length >= 20:
-                iTOW, clkB, clkD = struct.unpack('<Iii', payload[:12])
-                clkBias = clkB / 1e9
-                clkDrift = clkD / 1e9
-                nav_clock_by_itow[iTOW] = (clkBias, clkDrift)
+                itow, clk_b, clk_d = struct.unpack('<Iii', payload[:12])
+                clk_bias = clk_b / 1e9
+                clk_drift = clk_d / 1e9
+                nav_clock_by_itow[itow] = (clk_bias, clk_drift)
 
         i = msg_end
 
     # Pair NAV-CLOCK and NAV-TIMEGPS by iTOW
-    for iTOW in sorted(set(nav_clock_by_itow.keys()) & set(nav_timegps_by_itow.keys())):
-        clkBias, clkDrift = nav_clock_by_itow[iTOW]
-        gpsTow = nav_timegps_by_itow[iTOW]
+    for itow in sorted(set(nav_clock_by_itow.keys()) & set(nav_timegps_by_itow.keys())):
+        clk_bias, clk_drift = nav_clock_by_itow[itow]
+        gps_tow = nav_timegps_by_itow[itow]
 
         nav_epochs.append(NavEpoch(
-            iTOW_ms=iTOW,
-            gpsTow=gpsTow,
-            clkBias=clkBias,
-            clkDrift=clkDrift,
+            itow_ms=itow,
+            gps_tow=gps_tow,
+            clk_bias=clk_bias,
+            clk_drift=clk_drift,
         ))
 
     return nav_epochs, raw_epochs
@@ -281,7 +281,7 @@ def detect_resets(
     Returns:
         List of receiver-time instants (TOW) at which resets occurred (sorted).
     """
-    reset_tR: list[float] = []
+    reset_t_rcvr: list[float] = []
 
     # Threshold for detecting ~1 ms discontinuity
     DISCONTINUITY_THRESHOLD = 0.0009  # 0.9 ms
@@ -290,39 +290,39 @@ def detect_resets(
     # Check raw epochs for reset flags
     for raw_epoch in raw_epochs:
         if raw_epoch.reset_flag:
-            if not any(abs(t - raw_epoch.rcvTow) < 0.0001 for t in reset_tR):
-                reset_tR.append(raw_epoch.rcvTow)
+            if not any(abs(t - raw_epoch.rcv_tow) < 0.0001 for t in reset_t_rcvr):
+                reset_t_rcvr.append(raw_epoch.rcv_tow)
 
-    # Check nav epochs for discontinuities in t_R sequence
+    # Check nav epochs for discontinuities in t_rcvr sequence
     for i in range(1, len(nav_epochs)):
         prev_epoch = nav_epochs[i - 1]
         curr_epoch = nav_epochs[i]
 
-        delta_t = curr_epoch.t_R - prev_epoch.t_R
+        delta_t = curr_epoch.t_rcvr - prev_epoch.t_rcvr
         abs_delta = abs(delta_t)
         delta_from_nearest_second = abs_delta - round(abs_delta)
 
         if DISCONTINUITY_THRESHOLD <= abs(delta_from_nearest_second) <= DISCONTINUITY_MAX:
-            reset_instant = curr_epoch.t_R
-            if not any(abs(t - reset_instant) < 0.0001 for t in reset_tR):
-                reset_tR.append(reset_instant)
+            reset_instant = curr_epoch.t_rcvr
+            if not any(abs(t - reset_instant) < 0.0001 for t in reset_t_rcvr):
+                reset_t_rcvr.append(reset_instant)
 
-    return sorted(reset_tR)
+    return sorted(reset_t_rcvr)
 
 
 def interpolate_clk_bias(
-    t_R_target: float,
+    t_rcvr_target: float,
     nav_epochs: list[NavEpoch],
-    reset_tR: list[float],
+    reset_t_rcvr: list[float],
 ) -> float:
     """Interpolate clock bias at a receiver time.
 
     Uses the same algorithm as fixobstime.py.
 
     Args:
-        t_R_target: Receiver time (TOW) at which to interpolate
+        t_rcvr_target: Receiver time (TOW) at which to interpolate
         nav_epochs: Sorted list of navigation epochs
-        reset_tR: Sorted list of reset times (TOW)
+        reset_t_rcvr: Sorted list of reset times (TOW)
 
     Returns:
         Interpolated clock bias in seconds
@@ -334,25 +334,25 @@ def interpolate_clk_bias(
         raise ValueError("No navigation epochs available")
 
     # Find nearest preceding and following nav samples (binary search).
-    # Cache the t_R values so repeated calls don't rebuild the list.
+    # Cache the t_rcvr values so repeated calls don't rebuild the list.
     # Key by list identity: run() passes the same nav_epochs list each time.
-    if not hasattr(interpolate_clk_bias, "_t_R_cache"):
-        setattr(interpolate_clk_bias, "_t_R_cache", {})
-    t_R_cache: dict[int, list[float]] = getattr(interpolate_clk_bias, "_t_R_cache")
+    if not hasattr(interpolate_clk_bias, "_t_rcvr_cache"):
+        setattr(interpolate_clk_bias, "_t_rcvr_cache", {})
+    t_rcvr_cache: dict[int, list[float]] = getattr(interpolate_clk_bias, "_t_rcvr_cache")
 
     cache_key = id(nav_epochs)
-    t_values = t_R_cache.get(cache_key)
+    t_values = t_rcvr_cache.get(cache_key)
     if (
         t_values is None
         or len(t_values) != len(nav_epochs)
-        or (t_values and (t_values[0] != nav_epochs[0].t_R or t_values[-1] != nav_epochs[-1].t_R))
+        or (t_values and (t_values[0] != nav_epochs[0].t_rcvr or t_values[-1] != nav_epochs[-1].t_rcvr))
     ):
-        t_values = [e.t_R for e in nav_epochs]
-        t_R_cache[cache_key] = t_values
+        t_values = [e.t_rcvr for e in nav_epochs]
+        t_rcvr_cache[cache_key] = t_values
 
-    idx = bisect.bisect_left(t_values, t_R_target)
-    if idx < len(nav_epochs) and t_values[idx] == t_R_target:
-        return nav_epochs[idx].clkBias
+    idx = bisect.bisect_left(t_values, t_rcvr_target)
+    if idx < len(nav_epochs) and t_values[idx] == t_rcvr_target:
+        return nav_epochs[idx].clk_bias
 
     prev_epoch = nav_epochs[idx - 1] if idx > 0 else None
     next_epoch = nav_epochs[idx] if idx < len(nav_epochs) else None
@@ -364,36 +364,36 @@ def interpolate_clk_bias(
         A sample exactly at a reset instant is therefore part of the *post-reset*
         segment and must not be used to interpolate values in the pre-reset segment.
         """
-        for reset_t in reset_tR:
+        for reset_t in reset_t_rcvr:
             if t_start < reset_t <= t_end:
                 return True
         return False
 
     # Check if each candidate is usable without crossing a reset
-    prev_ok = prev_epoch is not None and not crosses_reset_inclusive_end(prev_epoch.t_R, t_R_target)
-    next_ok = next_epoch is not None and not crosses_reset_inclusive_end(t_R_target, next_epoch.t_R)
+    prev_ok = prev_epoch is not None and not crosses_reset_inclusive_end(prev_epoch.t_rcvr, t_rcvr_target)
+    next_ok = next_epoch is not None and not crosses_reset_inclusive_end(t_rcvr_target, next_epoch.t_rcvr)
 
     # Prefer two-sample interpolation if both samples are usable
     if prev_ok and next_ok and prev_epoch is not None and next_epoch is not None:
-        dt = next_epoch.t_R - prev_epoch.t_R
+        dt = next_epoch.t_rcvr - prev_epoch.t_rcvr
         if dt == 0:
-            return prev_epoch.clkBias
+            return prev_epoch.clk_bias
 
-        alpha = (t_R_target - prev_epoch.t_R) / dt
-        clk_bias = prev_epoch.clkBias + alpha * (next_epoch.clkBias - prev_epoch.clkBias)
+        alpha = (t_rcvr_target - prev_epoch.t_rcvr) / dt
+        clk_bias = prev_epoch.clk_bias + alpha * (next_epoch.clk_bias - prev_epoch.clk_bias)
         return clk_bias
 
-    # Fall back to one-sample propagation using clkDrift
+    # Fall back to one-sample propagation using clk_drift
     if prev_ok and prev_epoch is not None:
-        dt = t_R_target - prev_epoch.t_R
-        return prev_epoch.clkBias + prev_epoch.clkDrift * dt
+        dt = t_rcvr_target - prev_epoch.t_rcvr
+        return prev_epoch.clk_bias + prev_epoch.clk_drift * dt
 
     if next_ok and next_epoch is not None:
-        dt = t_R_target - next_epoch.t_R
-        return next_epoch.clkBias + next_epoch.clkDrift * dt
+        dt = t_rcvr_target - next_epoch.t_rcvr
+        return next_epoch.clk_bias + next_epoch.clk_drift * dt
 
     raise ValueError(
-        f"Cannot interpolate clock bias at t_R={t_R_target}: "
+        f"Cannot interpolate clock bias at t_rcvr={t_rcvr_target}: "
         f"all candidates cross reset boundaries"
     )
 
@@ -532,29 +532,29 @@ def match_raw_epoch_by_tow_ms(
 
 
 def estimate_measurement_epoch_offset(
-    rcvTow_meas: float,
-    nav_t_R_sorted: list[float],
+    rcv_tow_meas: float,
+    nav_t_rcvr_sorted: list[float],
     *,
     max_abs_offset_s: float = 0.05,
 ) -> float:
     """Estimate measurement-epoch offset relative to nav epochs, in seconds.
 
-    Uses RXM-RAWX rcvTow for the measurement epoch and NAV-derived receiver time
-    t_R = gpsTow + clkBias for the nav epochs, then reduces the difference modulo
+    Uses RXM-RAWX rcv_tow for the measurement epoch and NAV-derived receiver time
+    t_rcvr = gps_tow + clk_bias for the nav epochs, then reduces the difference modulo
     1 second so missing nav epochs don't produce spurious ~1s offsets.
     """
-    if not nav_t_R_sorted:
+    if not nav_t_rcvr_sorted:
         raise ValueError("No navigation epochs available")
 
-    nav_idx = find_nearest_index(rcvTow_meas, nav_t_R_sorted)
-    nav_t_R = nav_t_R_sorted[nav_idx]
-    raw_offset_s = rcvTow_meas - nav_t_R
+    nav_idx = find_nearest_index(rcv_tow_meas, nav_t_rcvr_sorted)
+    nav_t_rcvr = nav_t_rcvr_sorted[nav_idx]
+    raw_offset_s = rcv_tow_meas - nav_t_rcvr
     offset_s = normalize_offset_seconds(raw_offset_s)
 
     if abs(offset_s) > max_abs_offset_s:
         raise ValueError(
-            f"Implausible measurement-vs-nav offset {offset_s:.6f}s at rcvTow={rcvTow_meas:.6f} "
-            f"(nearest nav t_R={nav_t_R:.6f})"
+            f"Implausible measurement-vs-nav offset {offset_s:.6f}s at rcv_tow={rcv_tow_meas:.6f} "
+            f"(nearest nav t_rcvr={nav_t_rcvr:.6f})"
         )
 
     return offset_s
@@ -579,17 +579,17 @@ def run(
         print("Error: No navigation epochs found in UBX file", file=sys.stderr)
         return
 
-    # Sort nav_epochs by t_R
-    nav_epochs_sorted = sorted(nav_epochs, key=lambda e: e.t_R)
-    nav_t_R_sorted = [e.t_R for e in nav_epochs_sorted]
+    # Sort nav_epochs by t_rcvr
+    nav_epochs_sorted = sorted(nav_epochs, key=lambda e: e.t_rcvr)
+    nav_t_rcvr_sorted = [e.t_rcvr for e in nav_epochs_sorted]
 
-    raw_epochs_sorted = sorted(raw_epochs, key=lambda e: e.rcvTow)
+    raw_epochs_sorted = sorted(raw_epochs, key=lambda e: e.rcv_tow)
     raw_by_ms: dict[int, RawEpoch] = {}
     for raw_epoch in raw_epochs_sorted:
-        raw_by_ms.setdefault(seconds_to_ms(raw_epoch.rcvTow), raw_epoch)
+        raw_by_ms.setdefault(seconds_to_ms(raw_epoch.rcv_tow), raw_epoch)
 
     # Detect clock resets
-    reset_tR = detect_resets(nav_epochs, raw_epochs)
+    reset_t_rcvr = detect_resets(nav_epochs, raw_epochs)
 
     # Get GPS week from first nav epoch (for week rollover handling)
     # Actually we get week from each CLK line
@@ -608,16 +608,16 @@ def run(
             week, tow, clock_offset = parse_clk_line(line)
 
             # The CLK epoch time corresponds to the measurement epoch label (from the .obs/.clk).
-            # Use RXM-RAWX rcvTow to anchor the receiver-time tag of that measurement epoch.
+            # Use RXM-RAWX rcv_tow to anchor the receiver-time tag of that measurement epoch.
             raw_epoch = match_raw_epoch_by_tow_ms(tow, raw_by_ms)
-            t_R_meas = raw_epoch.rcvTow
+            t_rcvr_meas = raw_epoch.rcv_tow
 
             # Estimate the measurement-vs-nav epoch offset using nav receiver-time tags.
-            meas_offset = estimate_measurement_epoch_offset(t_R_meas, nav_t_R_sorted)
-            t_R_nav = t_R_meas - meas_offset
+            meas_offset = estimate_measurement_epoch_offset(t_rcvr_meas, nav_t_rcvr_sorted)
+            t_rcvr_nav = t_rcvr_meas - meas_offset
 
-            # Interpolate clkBias at the corresponding nav epoch receiver time
-            clk_bias = interpolate_clk_bias(t_R_nav, nav_epochs_sorted, reset_tR)
+            # Interpolate clk_bias at the corresponding nav epoch receiver time
+            clk_bias = interpolate_clk_bias(t_rcvr_nav, nav_epochs_sorted, reset_t_rcvr)
 
             # Convert PPP's clock offset from the measurement time label to the nav epoch time.
             clock_offset_corrected = clock_offset - meas_offset
