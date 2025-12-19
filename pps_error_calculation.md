@@ -77,12 +77,31 @@ PPS error = clkBias - (clock_offset - meas_offset)
 
 In real data, the program has to handle two practical issues:
 
-**Interpolation:**
-- Need `clkBias` at the nav time tag `rcvTow_nav = rcvTow - meas_offset`.
-- `NAV-CLOCK` provides `clkBias` (and `clkDrift`) at discrete nav epochs.
-- Estimate `clkBias(rcvTow_nav)` from nearby nav epochs using linear interpolation when possible, otherwise short extrapolation using `clkDrift`.
-- Worked example: `rcvTow_nav = 288855.000` is before the first nav sample in `f9t.20251217.ubx`, so `clkBias` is extrapolated back from `rcvTow_nav = 288873.000`.
+### Interpolation
 
-**Clock resets:**
-- u-blox receivers sometimes apply a discrete ±1 ms step (“clock reset”) to keep `clkBias` bounded.
-- The program detects these and avoids interpolating across a reset boundary; otherwise the computed PPS error would be wrong by about 1 ms.
+The program needs `clkBias` at the nav time tag `rcvTow_nav = rcvTow - meas_offset`, but `NAV-CLOCK` only provides `clkBias` (and `clkDrift`) at discrete nav epochs. It estimates `clkBias(rcvTow_nav)` from nearby nav epochs:
+- linear interpolation when `rcvTow_nav` is bracketed, otherwise
+- short extrapolation using `clkDrift` near the ends.
+
+**Worked example (continuing the example above):**
+
+The worked example earlier lists `clkBias` at `rcvTow_nav = 288855.000`. This is how the program derives that `clkBias` value when there is no `NAV-CLOCK` sample exactly at that time tag.
+
+**From NAV-CLOCK (first available nav sample):**
+- `t0` (`rcvTow_nav`) = 288873.000
+- `clkBias(t0)` = 0.000429950
+- `clkDrift(t0)` = 2.56e-07
+
+**Extrapolate to the needed nav time tag:**
+- `rcvTow_nav` = 288855.000
+- `dt` = 288855.000 - 288873.000 = -18 s
+
+```
+clkBias(288855.000) ≈ clkBias(t0) + clkDrift(t0) * dt
+                   = 0.000429950 + 2.56e-07 * (-18)
+                   = 0.000425342
+```
+
+### Clock resets
+
+u-blox receivers sometimes apply a discrete ±1 ms step (“clock reset”) to keep `clkBias` bounded. The program detects these and avoids interpolating across a reset boundary; otherwise the computed PPS error would be wrong by about 1 ms.
