@@ -1,19 +1,15 @@
-# Makefile to extract RXM-RAWX packets from JSONL logs and create RINEX files
-#
-# Usage:
-#   make m8t.obs      - Create RINEX observation file from M8T
-#   make f9t.obs      - Create RINEX observation file from F9T
-#   make m8t.ubx      - Create UBX file from M8T receiver logs
-#   make f9t.ubx      - Create UBX file from F9T receiver logs
-#   make m8t-aug.jsonl - Create augmented JSONL from M8T
-#   make f9t-aug.jsonl - Create augmented JSONL from F9T
-#   make all          - Create all files
+DATASETS=m8t.20251217 f9t.20251217
+OBS_FILES=$(DATASETS:=.obs)
+UBX_FILES=$(DATASETS:=.ubx)
+OBS_GZ_FILES=$(DATASETS:=.obs.gz)
+AUG_FILES=$(DATASETS:=-aug.jsonl)
 
-OBS_FILES=m8t.obs f9t.obs m8t.20251217.obs f9t.20251217.obs
-UBX_FILES=m8t.ubx f9t.ubx m8t.20251217.ubx f9t.20251217.ubx
-OBS_GZ_FILES=m8t.20251217.obs.gz f9t.20251217.obs.gz
-
-all: obs ubx
+help:
+	@echo "Available targets:"
+	@echo "  obs      - Create RINEX observation files: $(OBS_FILES)"
+	@echo "  ubx      - Create UBX files: $(UBX_FILES)"
+	@echo "  obs-gz   - Create compressed observation files: $(OBS_GZ_FILES)"
+	@echo "  clean    - Remove generated files that are not committed"
 
 obs-gz: $(OBS_GZ_FILES)
 
@@ -34,14 +30,10 @@ ubx: $(UBX_FILES)
 	gzip -c $< > $@
 
 # Create augmented JSONL files with decoded timing fields (bin field removed)
-m8t-aug.jsonl: m8t.jsonl augment_ubx.py
-	python3 augment_ubx.py $< | jq -c 'del(.bin)' > $@
-
-f9t-aug.jsonl: f9t.jsonl augment_ubx.py
-	python3 augment_ubx.py $< | jq -c 'del(.bin)' > $@
+%-aug.jsonl: %.jsonl ../augment_ubx.py
+	python3 ../augment_ubx.py $< | jq -c 'del(.bin)' > $@
 
 clean:
-	rm -f m8t.ubx f9t.ubx m8t.obs f9t.obs m8t-aug.jsonl f9t-aug.jsonl
+	rm -f *-aug.jsonl *.obs
 
-
-.PHONY: all obs ubx clean
+.PHONY: help obs ubx aug clean
