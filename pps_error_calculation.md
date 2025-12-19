@@ -50,28 +50,28 @@ where `meas_offset = rcvTow - rcvTow_nav`.
 Real values from f9t.20251217:
 
 **From NAV-TIMEGPS / NAV-CLOCK:**
-- `gpsTow` = 288854.999574658
-- `clkBias` = 0.000425342
-- `rcvTow_nav` = 288855.000
+- `gpsTow` = 288918.999558267
+- `clkBias` = 0.000441733
+- `rcvTow_nav` = 288919.000
 
 **From PPP:**
-- `rcvTow` = 288855.008
-- `clock_offset` = 0.008425339357
+- `rcvTow` = 288919.008
+- `clock_offset` = 0.008441737275073
 
 **Compute:**
 ```
-meas_offset = 288855.008 - 288855.000 = 0.008
+meas_offset = 288919.008 - 288919.000 = 0.008
 
 PPS error = clkBias - (clock_offset - meas_offset)
-          = 0.000425342 - (0.008425339357 - 0.008)
-          = 0.000425342 - 0.000425339357
-          = 2.6 nanoseconds
+          = 0.000441733 - (0.008441737275073 - 0.008)
+          = 0.000441733 - 0.000441737275073
+          = -4.3 nanoseconds
 ```
 
 **Verify:** The PPP-mapped GPS time for the measurement epoch matches the nav-solution `gpsTow` for that second:
-- `true_GPS_time` = 288855.008 - 0.008425339 = 288854.999574661
-- `gpsTow` = 288854.999574658
-- Difference = 2.6 ns
+- `true_GPS_time` = 288919.008 - 0.008441737275073 = 288918.999558263
+- `gpsTow` = 288918.999558267
+- Difference = -4.3 ns
 
 ## Practical Notes
 
@@ -85,21 +85,17 @@ The program needs `clkBias` at the nav time tag `rcvTow_nav = rcvTow - meas_offs
 
 **Worked example (continuing the example above):**
 
-The worked example earlier lists `clkBias` at `rcvTow_nav = 288855.000`. This is how the program derives that `clkBias` value when there is no `NAV-CLOCK` sample exactly at that time tag.
+The worked example earlier lists `clkBias` at `rcvTow_nav = 288919.000`. This is how the program derives that `clkBias` value when there is no matching `NAV-TIMEGPS`/`NAV-CLOCK` nav epoch exactly at that time tag.
 
-**From NAV-CLOCK (first available nav sample):**
-- `t0` (`rcvTow_nav`) = 288873.000
-- `clkBias(t0)` = 0.000429950
-- `clkDrift(t0)` = 2.56e-07
-
-**Extrapolate to the needed nav time tag:**
-- `rcvTow_nav` = 288855.000
-- `dt` = 288855.000 - 288873.000 = -18 s
+**From NAV-CLOCK (bracketing nav samples):**
+- `rcvTow_nav` = 288918.000, `clkBias` = 0.000441477
+- `rcvTow_nav` = 288920.000, `clkBias` = 0.000441989
 
 ```
-clkBias(288855.000) ≈ clkBias(t0) + clkDrift(t0) * dt
-                   = 0.000429950 + 2.56e-07 * (-18)
-                   = 0.000425342
+clkBias(288919.000) ≈ 0.000441477
+                   + (288919.000 - 288918.000) / (288920.000 - 288918.000)
+                     * (0.000441989 - 0.000441477)
+                   = 0.000441733
 ```
 
 ### Clock resets
