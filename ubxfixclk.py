@@ -25,6 +25,16 @@ GPS_EPOCH_DAY = 6
 SECONDS_PER_WEEK = 604800
 SECONDS_PER_DAY = 86400
 
+# Leap second constants (as of 2025)
+# TAI-UTC offset in seconds (updated when leap seconds are added)
+TAI_UTC_OFFSET = 37
+
+# GPS-TAI offset (fixed since GPS epoch: GPS = TAI - 19)
+GPS_TAI_OFFSET = 19
+
+# Derived: GPS-UTC offset in seconds (GPS is ahead of UTC by this amount)
+GPS_UTC_OFFSET = TAI_UTC_OFFSET - GPS_TAI_OFFSET  # = 18
+
 # Threshold for detecting ~1 ms discontinuity (with some tolerance)
 DISCONTINUITY_THRESHOLD = 0.0009  # 0.9 ms
 DISCONTINUITY_MAX = 0.0011  # 1.1 ms
@@ -640,8 +650,11 @@ def parse_clk_line(line: str) -> tuple[int, float, float]:
 
 
 def format_rfc3339(week: int, tow: float) -> str:
-    """Format GPS week/TOW as RFC3339 string with millisecond precision."""
-    year, month, day, hour, minute, second = gps_tow_to_calendar(tow, week)
+    """Format GPS week/TOW as RFC3339 UTC string with millisecond precision."""
+    # Convert GPST to UTC by subtracting the leap second offset
+    t_abs_gps = gps_week_tow_to_abs_seconds(week, tow)
+    t_abs_utc = t_abs_gps - GPS_UTC_OFFSET
+    year, month, day, hour, minute, second = abs_gps_seconds_to_calendar(t_abs_utc)
 
     # Handle fractional seconds
     int_second = int(second)

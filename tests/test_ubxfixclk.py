@@ -153,29 +153,30 @@ class TestFormatRfc3339:
     """Test format_rfc3339 function."""
 
     def test_gps_epoch(self) -> None:
-        """Test formatting GPS epoch."""
+        """Test formatting GPS epoch (outputs UTC, 18s behind GPST)."""
         result = format_rfc3339(0, 0.0)
-        assert result == "1980-01-06T00:00:00.000Z"
+        # GPS epoch in UTC is 18 seconds before midnight on Jan 6
+        assert result == "1980-01-05T23:59:42.000Z"
 
     def test_with_fractional_seconds(self) -> None:
-        """Test formatting with fractional seconds."""
-        # GPS epoch + 12:34:56.008
+        """Test formatting with fractional seconds (outputs UTC, 18s behind GPST)."""
+        # GPS epoch + 12:34:56.008 GPST -> 12:34:38.008 UTC
         tow = 12 * 3600 + 34 * 60 + 56.008
         result = format_rfc3339(0, tow)
-        assert result == "1980-01-06T12:34:56.008Z"
+        assert result == "1980-01-06T12:34:38.008Z"
 
     def test_millisecond_precision(self) -> None:
-        """Test millisecond precision (sub-ms truncated)."""
+        """Test millisecond precision (sub-ms truncated, outputs UTC)."""
         tow = 12 * 3600 + 34 * 60 + 56.123456
         result = format_rfc3339(0, tow)
-        assert result == "1980-01-06T12:34:56.123Z"
+        assert result == "1980-01-06T12:34:38.123Z"
 
     def test_known_date(self) -> None:
-        """Test formatting a known date."""
-        # Get week and tow for 2025-12-17 08:14:07.008
+        """Test formatting a known date (outputs UTC, 18s behind GPST)."""
+        # Get week and tow for 2025-12-17 08:14:07.008 GPST -> 08:13:49.008 UTC
         week, tow = calendar_to_gps_tow(2025, 12, 17, 8, 14, 7.008)
         result = format_rfc3339(week, tow)
-        assert result == "2025-12-17T08:14:07.008Z"
+        assert result == "2025-12-17T08:13:49.008Z"
 
     def test_format_structure(self) -> None:
         """Test that output matches RFC3339 format with millisecond precision."""
@@ -923,10 +924,10 @@ class TestIntegration:
         # Convert to GPS
         week, tow = calendar_to_gps_tow(year, month, day, hour, minute, second)
 
-        # Format to RFC3339
+        # Format to RFC3339 (outputs UTC, 18s behind GPST)
         result = format_rfc3339(week, tow)
 
-        assert result == "2025-12-17T08:14:07.008Z"
+        assert result == "2025-12-17T08:13:49.008Z"
 
     def test_parse_clk_line_with_format(self) -> None:
         """Test that parsing and formatting a CLK line gives consistent time."""
@@ -934,10 +935,10 @@ class TestIntegration:
 
         week, tow, _ = parse_clk_line(line)
 
-        # Format directly using the week and tow
+        # Format directly using the week and tow (outputs UTC, 18s behind GPST)
         result = format_rfc3339(week, tow)
 
-        assert result == "2025-12-17T08:14:07.008Z"
+        assert result == "2025-12-17T08:13:49.008Z"
 
 
 @dataclass
