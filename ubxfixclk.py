@@ -25,6 +25,10 @@ GPS_EPOCH_DAY = 6
 SECONDS_PER_WEEK = 604800
 SECONDS_PER_DAY = 86400
 
+# Threshold for detecting ~1 ms discontinuity (with some tolerance)
+DISCONTINUITY_THRESHOLD = 0.0009  # 0.9 ms
+DISCONTINUITY_MAX = 0.0011  # 1.1 ms
+
 
 @dataclass
 class NavEpoch:
@@ -282,10 +286,6 @@ def detect_resets(
         List of receiver-time instants (TOW) at which resets occurred (sorted).
     """
     reset_t_rcvr: list[float] = []
-
-    # Threshold for detecting ~1 ms discontinuity
-    DISCONTINUITY_THRESHOLD = 0.0009  # 0.9 ms
-    DISCONTINUITY_MAX = 0.0011  # 1.1 ms
 
     # Check raw epochs for reset flags
     for raw_epoch in raw_epochs:
