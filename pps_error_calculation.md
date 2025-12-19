@@ -75,7 +75,7 @@ PPS error = clkBias - (clock_offset - meas_offset)
 
 ## Practical Notes
 
-In real data, the program has to handle two practical issues:
+In real data, the program has to handle a few practical issues:
 
 ### Interpolation
 
@@ -101,3 +101,7 @@ clkBias(288919.000) ≈ 0.000441477
 ### Clock resets
 
 u-blox receivers sometimes apply a discrete ±1 ms step (“clock reset”) to keep `clkBias` bounded. The program detects these and avoids interpolating across a reset boundary; otherwise the computed PPS error would be wrong by about 1 ms.
+
+### Week rollover safety
+
+`gpsTow`, `rcvTow`, and `rcvTow_nav` are expressed here as “time-of-week” (seconds within the GPS week). Real data can span the GPS week boundary, where time-of-week wraps back to 0. To avoid ambiguity at that rollover, the program internally represents time as a floating-point offset from the first nav epoch's second. The program can produce outputs that differ by up to about 0.1 ns from what the algorithm above would produce due to this different internal representation and floating-point rounding.
