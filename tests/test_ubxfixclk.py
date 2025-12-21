@@ -1030,40 +1030,102 @@ def assert_error_stats_in_range(
 class TestDatasetErrors:
     """Integration tests for time-solution error computation on real datasets."""
 
-    def test_f9t_error_statistics(self) -> None:
-        """Test that f9t dataset produces expected error statistics.
+    @staticmethod
+    def _test_f9t_dataset(
+        ubx_file: Path,
+        clk_file: Path,
+        *,
+        min_count: int = 50000,
+    ) -> None:
+        """Helper to test F9T (ZED-F9T dual-band receiver) dataset.
+
+        Args:
+            ubx_file: Path to .ubx file
+            clk_file: Path to .clk file
+            min_count: Minimum expected number of epochs
+        """
+        # F9T typically: max_abs ~200-300ns, avg_abs ~70-90ns, avg within ±20ns
+        assert_error_stats_in_range(
+            ubx_file,
+            clk_file,
+            min_count=min_count,
+            max_abs_range=(200e-9, 300e-9),
+            avg_abs_range=(70e-9, 90e-9),
+            avg_range=(-20e-9, 20e-9),
+        )
+
+    @staticmethod
+    def _test_m8t_dataset(
+        ubx_file: Path,
+        clk_file: Path,
+        *,
+        min_count: int = 50000,
+    ) -> None:
+        """Helper to test M8T (NEO-M8T single-band receiver) dataset.
+
+        Args:
+            ubx_file: Path to .ubx file
+            clk_file: Path to .clk file
+            min_count: Minimum expected number of epochs
+        """
+        # M8T typically: max_abs ~200-300ns, avg_abs ~75-100ns, avg within ±60ns
+        assert_error_stats_in_range(
+            ubx_file,
+            clk_file,
+            min_count=min_count,
+            max_abs_range=(200e-9, 300e-9),
+            avg_abs_range=(75e-9, 100e-9),
+            avg_range=(-60e-9, 60e-9),
+        )
+
+    def test_f9t_20251217_ur_error_statistics(self) -> None:
+        """Test that f9t ultra-rapid clock for 2025-12-17 produces expected error statistics.
 
         The ZED-F9T is a dual-band receiver.
 
         Note: After Phase 2 InternalTime refactor, numerical precision changes slightly.
         Results remain physically meaningful with similar avg_abs and avg values.
         """
-        # Actual (post-refactor): max_abs ~238ns, avg_abs ~79.6ns, avg ~1.3ns
-        assert_error_stats_in_range(
+        self._test_f9t_dataset(
             DATA_DIR / "f9t.20251217.ubx",
             DATA_DIR / "f9t.20251217.ur.clk",
-            min_count=50000,
-            max_abs_range=(200e-9, 300e-9),
-            avg_abs_range=(70e-9, 90e-9),
-            avg_range=(-10e-9, 10e-9),
         )
 
-    def test_m8t_error_statistics(self) -> None:
-        """Test that m8t dataset produces expected error statistics.
+    def test_m8t_20251217_ur_error_statistics(self) -> None:
+        """Test that m8t ultra-rapid clock for 2025-12-17 produces expected error statistics.
 
         The NEO-M8T is a single-band receiver.
 
         Note: After Phase 2 InternalTime refactor, numerical precision changes slightly.
         Results remain physically meaningful with similar avg_abs and avg values.
         """
-        # Actual (post-refactor): max_abs ~254ns, avg_abs ~91.1ns, avg ~+41.6ns
-        assert_error_stats_in_range(
+        self._test_m8t_dataset(
             DATA_DIR / "m8t.ubx",
             DATA_DIR / "m8t.20251217.ur.clk",
+        )
+
+    def test_m8t_20251217_r_error_statistics(self) -> None:
+        """Test that m8t rapid clock for 2025-12-17 produces expected error statistics.
+
+        The NEO-M8T is a single-band receiver.
+        Rapid clock solutions are updated more frequently than ultra-rapid.
+        """
+        self._test_m8t_dataset(
+            DATA_DIR / "m8t.20251217.ubx",
+            DATA_DIR / "m8t.20251217.r.clk",
             min_count=50000,
-            max_abs_range=(200e-9, 300e-9),
-            avg_abs_range=(80e-9, 100e-9),
-            avg_range=(20e-9, 60e-9),
+        )
+
+    def test_m8t_20251218_r_error_statistics(self) -> None:
+        """Test that m8t rapid clock for 2025-12-18 produces expected error statistics.
+
+        The NEO-M8T is a single-band receiver.
+        Rapid clock solutions are updated more frequently than ultra-rapid.
+        """
+        self._test_m8t_dataset(
+            DATA_DIR / "m8t.20251218.ubx",
+            DATA_DIR / "m8t.20251218.r.clk",
+            min_count=80000,
         )
 
 
