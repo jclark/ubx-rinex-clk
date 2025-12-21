@@ -5,11 +5,29 @@ UBX_FILES = $(M8T_UBX_FILES) $(F9T_UBX_FILES)
 OBS_FILES = $(UBX_FILES:.ubx=.obs)
 OBS_GZ_FILES = $(OBS_FILES:.obs=.obs.gz)
 
+# Time-interval JSONL files (dates with CLK files, will become DATES later when complete)
+M8T_R_DATES = 20251217
+M8T_UR_DATES = 20251217
+F9T_R_DATES =
+F9T_UR_DATES = 20251217
+
+# Time-interval JSONL files constructed from date lists
+M8T_R_TI_FILES = $(M8T_R_DATES:%=m8t.%.csrs_ppp_r.ti.gps.jsonl)
+M8T_UR_TI_FILES = $(M8T_UR_DATES:%=m8t.%.csrs_ppp_ur.ti.gps.jsonl)
+M8T_TI_FILES = $(M8T_R_TI_FILES) $(M8T_UR_TI_FILES)
+
+F9T_R_TI_FILES = $(F9T_R_DATES:%=f9t.%.csrs_ppp_r.ti.gps.jsonl)
+F9T_UR_TI_FILES = $(F9T_UR_DATES:%=f9t.%.csrs_ppp_ur.ti.gps.jsonl)
+F9T_TI_FILES = $(F9T_R_TI_FILES) $(F9T_UR_TI_FILES)
+
+TI_FILES = $(M8T_TI_FILES) $(F9T_TI_FILES)
+
 help:
 	@echo "Available targets:"
 	@echo "  obs      - Create RINEX observation files: $(OBS_FILES)"
 	@echo "  ubx      - Create UBX files: $(UBX_FILES)"
 	@echo "  obs-gz   - Create compressed observation files: $(OBS_GZ_FILES)"
+	@echo "  ti       - Create time-interval JSONL files: $(TI_FILES)"
 	@echo "  clean    - Remove generated files that are not committed"
 
 obs-gz: $(OBS_GZ_FILES)
@@ -17,6 +35,8 @@ obs-gz: $(OBS_GZ_FILES)
 obs: $(OBS_FILES)
 
 ubx: $(UBX_FILES)
+
+ti: $(TI_FILES)
 
 # Extract all UBX packets and convert to binary
 %.ubx: %.jsonl
@@ -37,6 +57,13 @@ $(F9T_UBX_FILES): f9t.ubx
 %.obs.gz: %.obs
 	gzip -c $< > $@
 
+# Generate time-interval JSONL from UBX and CLK files
+%.csrs_ppp_r.ti.gps.jsonl: %.r.clk %.ubx
+	../ubxfixclk.py $(word 2,$^) $< -j > $@
+
+%.csrs_ppp_ur.ti.gps.jsonl: %.ur.clk %.ubx
+	../ubxfixclk.py $(word 2,$^) $< -j > $@
+
 # Create augmented JSONL files with decoded timing fields (bin field removed)
 %-aug.jsonl: %.jsonl ../augment_ubx.py
 	python3 ../augment_ubx.py $< | jq -c 'del(.bin)' > $@
@@ -44,4 +71,4 @@ $(F9T_UBX_FILES): f9t.ubx
 clean:
 	rm -f *-aug.jsonl *.obs
 
-.PHONY: help obs ubx aug clean
+.PHONY: help obs ubx ti clean
