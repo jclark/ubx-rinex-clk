@@ -6,7 +6,7 @@ OBS_FILES = $(UBX_FILES:.ubx=.obs)
 OBS_GZ_FILES = $(OBS_FILES:.obs=.obs.gz)
 
 # Time-interval JSONL files (dates with CLK files, will become DATES later when complete)
-M8T_R_DATES = 20251217
+M8T_R_DATES = 20251217 20251218
 M8T_UR_DATES = 20251217
 F9T_R_DATES =
 F9T_UR_DATES = 20251217
