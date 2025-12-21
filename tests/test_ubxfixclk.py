@@ -292,6 +292,36 @@ class TestParseUbx:
         assert len(nav_epochs) == 1
         assert nav_epochs[0].itow_ms == itow_on
 
+    def test_does_not_duplicate_pairing_with_stale_timegps(self) -> None:
+        """Ensure stale NAV-TIMEGPS doesn't cause a later NAV-CLOCK to pair twice.
+
+        Some logs contain NAV-CLOCK for an iTOW without a matching NAV-TIMEGPS.
+        If we keep a stale NAV-TIMEGPS buffered after pairing, a later NAV-CLOCK
+        with the same iTOW could incorrectly create a duplicate NavEpoch.
+        """
+        week = 2295
+        itow = 1000
+        ftow = 0
+
+        # TIMEGPS + CLOCK pair (should produce exactly one NavEpoch)
+        payload_timegps = struct.pack('<IiH', itow, ftow, week) + b'\x00' * 6
+        msg_timegps = create_ubx_message(0x01, 0x20, payload_timegps)
+
+        clk_b_1 = 50_000_000  # 50 ms in ns
+        payload_clock_1 = struct.pack('<Iii', itow, clk_b_1, 0) + b'\x00' * 8
+        msg_clock_1 = create_ubx_message(0x01, 0x22, payload_clock_1)
+
+        # Another CLOCK with the same iTOW but different bias (should NOT create another NavEpoch)
+        clk_b_2 = 70_000_000  # 70 ms in ns
+        payload_clock_2 = struct.pack('<Iii', itow, clk_b_2, 0) + b'\x00' * 8
+        msg_clock_2 = create_ubx_message(0x01, 0x22, payload_clock_2)
+
+        ubx_file = io.BytesIO(msg_timegps + msg_clock_1 + msg_clock_2)
+        nav_epochs, _raw_epochs, _internal_epoch = parse_ubx(ubx_file)
+
+        assert len(nav_epochs) == 1
+        assert abs(nav_epochs[0].clk_bias - (clk_b_1 / 1e9)) < 1e-12
+
     def test_nav_timegps_and_clock_matching(self) -> None:
         """Test that NAV-CLOCK and NAV-TIMEGPS are matched by iTOW."""
         week = 2295

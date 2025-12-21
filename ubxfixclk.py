@@ -481,13 +481,16 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], Int
     paired_nav_epochs: list[tuple[int, int, float, float, float]] = []  # (itow, week, gps_tow, clk_bias, clk_drift)
     raw_epochs_raw: list[tuple[int, float, bool]] = []  # (week, rcv_tow, reset_flag)
 
-    # Buffers for pairing NAV-CLOCK and NAV-TIMEGPS by iTOW.
-    # We pair as we parse to handle week boundaries correctly:
-    # - When we see both messages for an iTOW, create a paired entry and delete the buffers
-    # - This prevents later-week duplicates (same iTOW) from overwriting earlier entries
-    nav_clock_by_itow: dict[int, tuple[float, float]] = {}  # iTOW -> (clk_bias, clk_drift)
-    nav_timegps_by_itow: dict[int, tuple[int, float]] = {}  # iTOW -> (week, gps_tow)
+    # Pairing state for NAV-CLOCK and NAV-TIMEGPS.
+    #
+    # We assume NAV-TIMEGPS and NAV-CLOCK are each time-ordered and typically appear
+    # adjacent (or close) in the stream. Keep only the most recent unmatched message
+    # for each type and pair when their iTOW matches.
+    pending_timegps: tuple[int, int, float] | None = None  # (itow_ms, week, gps_tow)
+    pending_clock: tuple[int, float, float] | None = None  # (itow_ms, clk_bias, clk_drift)
     first_nav_timegps: tuple[int, float] | None = None
+    last_timegps_abs_ns: int | None = None
+    last_timegps_fields: tuple[int, int] | None = None  # (week, itow_ms)
 
     data = ubx_stream.read()
     i = 0
@@ -532,6 +535,18 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], Int
         elif msg_class == 0x01 and msg_id == 0x20:  # NAV-TIMEGPS
             if length >= 16:
                 itow, ftow, week = struct.unpack('<IiH', payload[:10])
+                # Sanity check: NAV-TIMEGPS time fields should increase monotonically.
+                abs_ns = week * SECONDS_PER_WEEK * 1_000_000_000 + itow * 1_000_000 + int(ftow)
+                if last_timegps_abs_ns is not None and abs_ns <= last_timegps_abs_ns:
+                    prev_week, prev_itow = last_timegps_fields if last_timegps_fields is not None else (-1, -1)
+                    raise ValueError(
+                        "NAV-TIMEGPS not monotonically increasing: "
+                        f"prev week={prev_week} itow_ms={prev_itow}, "
+                        f"curr week={week} itow_ms={itow}"
+                    )
+                last_timegps_abs_ns = abs_ns
+                last_timegps_fields = (week, itow)
+
                 # Ignore polled/async NAV-TIMEGPS messages that do not correspond to the
                 # 1 Hz navigation epoch (integer-second iTOW). u-center polling can inject
                 # additional messages at arbitrary iTOW values.
@@ -539,14 +554,16 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], Int
                     i = msg_end
                     continue
                 gps_tow = itow / 1000.0 + ftow / 1e9
-                nav_timegps_by_itow[itow] = (week, gps_tow)
                 if first_nav_timegps is None:
                     first_nav_timegps = (week, gps_tow)
 
-                # Pair immediately if we also have NAV-CLOCK for this iTOW
-                if itow in nav_clock_by_itow:
-                    clk_bias, clk_drift = nav_clock_by_itow.pop(itow)
+                # Pair immediately if we already have NAV-CLOCK for this iTOW
+                if pending_clock is not None and pending_clock[0] == itow:
+                    _itow, clk_bias, clk_drift = pending_clock
+                    pending_clock = None
                     paired_nav_epochs.append((itow, week, gps_tow, clk_bias, clk_drift))
+                else:
+                    pending_timegps = (itow, week, gps_tow)
 
         elif msg_class == 0x01 and msg_id == 0x22:  # NAV-CLOCK
             if length >= 20:
@@ -558,12 +575,14 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], Int
                     continue
                 clk_bias = clk_b / 1e9
                 clk_drift = clk_d / 1e9
-                nav_clock_by_itow[itow] = (clk_bias, clk_drift)
 
-                # Pair immediately if we also have NAV-TIMEGPS for this iTOW
-                if itow in nav_timegps_by_itow:
-                    week, gps_tow = nav_timegps_by_itow.pop(itow)
+                # Pair immediately if we already have NAV-TIMEGPS for this iTOW
+                if pending_timegps is not None and pending_timegps[0] == itow:
+                    _itow, week, gps_tow = pending_timegps
+                    pending_timegps = None
                     paired_nav_epochs.append((itow, week, gps_tow, clk_bias, clk_drift))
+                else:
+                    pending_clock = (itow, clk_bias, clk_drift)
 
         i = msg_end
 
