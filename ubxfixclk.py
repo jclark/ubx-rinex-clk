@@ -52,6 +52,101 @@ InternalEpoch: TypeAlias = int
 
 
 @dataclass
+class ErrorStats:
+    """Statistics for time-solution error."""
+
+    count: int
+    max_abs: float
+    avg_abs: float
+    avg: float
+
+    def format_output(self) -> str:
+        """Format statistics as human-readable text."""
+        from datetime import timedelta
+
+        def format_duration(seconds: float) -> str:
+            """Format a duration in seconds with appropriate precision."""
+            if seconds < 0:
+                sign = "-"
+                seconds = abs(seconds)
+            else:
+                sign = ""
+
+            if seconds < 1e-6:
+                return f"{sign}{seconds * 1e9:.1f} ns"
+            elif seconds < 1e-3:
+                return f"{sign}{seconds * 1e6:.2f} µs"
+            else:
+                # Use timedelta for larger durations
+                td = timedelta(seconds=seconds)
+                return f"{sign}{td}"
+
+        lines = [
+            f"Epochs processed: {self.count}",
+            f"Max absolute error: {format_duration(self.max_abs)}",
+            f"Average absolute error: {format_duration(self.avg_abs)}",
+            f"Mean error: {format_duration(self.avg)}",
+        ]
+        return "\n".join(lines)
+
+
+class StatsCollector:
+    """Collects error statistics from processing results."""
+
+    def __init__(self) -> None:
+        """Initialize the stats collector."""
+        self.errors: list[float] = []
+
+    def collect(self, error: float, _timestamp: str) -> None:
+        """Callback to collect an error value.
+
+        Args:
+            error: The error value in seconds
+            _timestamp: The timestamp (ignored, only error is collected)
+        """
+        self.errors.append(error)
+
+    def compute_stats(self) -> ErrorStats:
+        """Compute statistics from collected errors.
+
+        Returns:
+            ErrorStats with computed statistics
+
+        Raises:
+            ValueError: If no errors were collected
+        """
+        if not self.errors:
+            raise ValueError("No errors collected")
+
+        abs_errors = [abs(e) for e in self.errors]
+        return ErrorStats(
+            count=len(self.errors),
+            max_abs=max(abs_errors),
+            avg_abs=sum(abs_errors) / len(self.errors),
+            avg=sum(self.errors) / len(self.errors),
+        )
+
+
+def compose_handlers(
+    *handlers: Callable[[float, str], None],
+) -> Callable[[float, str], None]:
+    """Compose multiple result handlers into a single handler.
+
+    Args:
+        *handlers: Variable number of handler functions that accept (error, timestamp)
+
+    Returns:
+        A single handler that calls all provided handlers in order
+    """
+
+    def combined_handler(error: float, timestamp: str) -> None:
+        for handler in handlers:
+            handler(error, timestamp)
+
+    return combined_handler
+
+
+@dataclass
 class NavEpoch:
     """Navigation epoch data derived from NAV-CLOCK and NAV-TIMEGPS messages.
 
@@ -889,6 +984,10 @@ def main(argv: list[str]) -> None:
         "-j", "--jsonl", action="store_true",
         help="Output in JSON Lines format (default: plain text)"
     )
+    parser.add_argument(
+        "--stats", action="store_true",
+        help="Print statistics summary to stderr after processing"
+    )
 
     args = parser.parse_args(argv)
 
@@ -916,9 +1015,24 @@ def main(argv: list[str]) -> None:
 
     output_fn = write_json_line if args.jsonl else write_text_line
 
+    # Create stats collector if --stats is enabled
+    stats_collector = StatsCollector() if args.stats else None
+
+    # Compose handlers: output + stats collection (if enabled)
+    if stats_collector:
+        output_fn = compose_handlers(output_fn, stats_collector.collect)
+
     with open(args.ubx_file, "rb") as ubx_f:
         with open(args.clk_file) as clk_f:
             run(ubx_f, clk_f, output_fn)
+
+    # Print statistics if enabled
+    if stats_collector:
+        try:
+            stats = stats_collector.compute_stats()
+            print(stats.format_output(), file=sys.stderr)
+        except ValueError as e:
+            print(f"Warning: Could not compute statistics: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -10,9 +10,11 @@ import pytest
 from ubxfixclk import (
     SECONDS_PER_DAY,
     SECONDS_PER_WEEK,
+    ErrorStats,
     InternalTime,
     NavEpoch,
     RawEpoch,
+    StatsCollector,
     abs_gps_seconds_to_calendar,
     abs_seconds_to_gps_week_tow,
     calendar_to_abs_gps_seconds,
@@ -941,16 +943,6 @@ class TestIntegration:
         assert result == "2025-12-17T08:13:49.008Z"
 
 
-@dataclass
-class ErrorStats:
-    """Statistics for time-solution error."""
-
-    count: int
-    max_abs: float
-    avg_abs: float
-    avg: float
-
-
 def compute_error_stats(ubx_path: Path, clk_path: Path) -> ErrorStats:
     """Run ubxfixclk on dataset and compute error statistics.
 
@@ -961,24 +953,12 @@ def compute_error_stats(ubx_path: Path, clk_path: Path) -> ErrorStats:
     Returns:
         ErrorStats with computed statistics
     """
-    errors: list[float] = []
-
-    def collect_error(error: float, _timestamp: str) -> None:
-        errors.append(error)
+    stats_collector = StatsCollector()
 
     with open(ubx_path, "rb") as ubx_f, open(clk_path) as clk_f:
-        run(ubx_f, clk_f, collect_error)
+        run(ubx_f, clk_f, stats_collector.collect)
 
-    if not errors:
-        raise ValueError("No errors collected")
-
-    abs_errors = [abs(e) for e in errors]
-    return ErrorStats(
-        count=len(errors),
-        max_abs=max(abs_errors),
-        avg_abs=sum(abs_errors) / len(errors),
-        avg=sum(errors) / len(errors),
-    )
+    return stats_collector.compute_stats()
 
 
 def assert_error_stats_in_range(
