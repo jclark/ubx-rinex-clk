@@ -271,10 +271,14 @@ def gps_tow_to_calendar(
         - hour, minute: Time components
         - second: Seconds with fractional part
     """
-    # Calculate total days since GPS epoch
-    total_seconds = week * SECONDS_PER_WEEK + tow
-    total_days = int(total_seconds // SECONDS_PER_DAY)
-    remaining_seconds = total_seconds % SECONDS_PER_DAY
+    # Avoid constructing a single huge float for total_seconds (precision loss at ns scale).
+    # Split into integer seconds and fractional seconds early.
+    tow_int = int(tow)
+    tow_frac = tow - float(tow_int)
+    total_seconds_int = week * SECONDS_PER_WEEK + tow_int
+    total_days = total_seconds_int // SECONDS_PER_DAY
+    remaining_seconds_int = total_seconds_int % SECONDS_PER_DAY
+    remaining_seconds = float(remaining_seconds_int) + tow_frac
 
     # Add GPS epoch offset (Jan 6, 1980)
     total_days += 5  # Jan 6 is 5 days after Jan 1
@@ -301,9 +305,9 @@ def gps_tow_to_calendar(
 
     # Extract time components
     hour = int(remaining_seconds // 3600)
-    remaining_seconds %= 3600
+    remaining_seconds -= hour * 3600
     minute = int(remaining_seconds // 60)
-    second = remaining_seconds % 60
+    second = remaining_seconds - minute * 60
 
     return year, month, day, hour, minute, second
 
