@@ -885,34 +885,67 @@ def match_raw_epoch_by_internal_ms_tick(
     return result
 
 
-def estimate_measurement_epoch_offset(
-    rcv_tow_meas: float,
-    nav_t_rcvr_sorted: list[float],
+def choose_measurement_epoch_offset(
+    t_rcvr_meas: InternalTime,
+    clock_offset: float,
+    nav_epochs_sorted: list[NavEpoch],
+    nav_t_rcvr_sorted: list[InternalTime],
+    reset_t_internal: list[InternalTime],
     *,
     max_abs_offset_s: float = 0.05,
+    search_radius: int = 3,
 ) -> float:
-    """Estimate measurement-epoch offset relative to nav epochs, in seconds.
+    """Choose the measurement-vs-nav offset in the presence of missing nav epochs.
 
-    Uses RXM-RAWX rcv_tow for the measurement epoch and NAV-derived receiver time
-    t_rcvr = gps_tow + clk_bias for the nav epochs, then reduces the difference modulo
-    1 second so missing nav epochs don't produce spurious ~1s offsets.
+    When NAV epochs are missing around a clock step/reset, a simple nearest-nav
+    heuristic can select an offset that is wrong by ~1 ms. Resolve this by trying
+    offsets implied by a small set of nearby nav candidates and picking the one
+    that yields the smallest residual timing error (PPP clock offset vs
+    interpolated nav clock bias).
     """
     if not nav_t_rcvr_sorted:
         raise ValueError("No navigation epochs available")
+    if len(nav_t_rcvr_sorted) != len(nav_epochs_sorted):
+        raise ValueError("nav_t_rcvr_sorted and nav_epochs_sorted must be aligned")
 
-    nav_idx = find_nearest_index(rcv_tow_meas, nav_t_rcvr_sorted)
+    idx = bisect.bisect_left(nav_t_rcvr_sorted, t_rcvr_meas)
+    start = max(0, idx - search_radius)
+    end = min(len(nav_t_rcvr_sorted) - 1, idx + search_radius)
 
-    nav_t_rcvr = nav_t_rcvr_sorted[nav_idx]
-    raw_offset_s = rcv_tow_meas - nav_t_rcvr
-    offset_s = normalize_offset_seconds(raw_offset_s)
+    best_offset: float | None = None
+    best_score = float("inf")
 
-    if abs(offset_s) > max_abs_offset_s:
-        raise ValueError(
-            f"Implausible measurement-vs-nav offset {offset_s:.6f}s at rcv_tow={rcv_tow_meas:.6f} "
-            f"(nearest nav t_rcvr={nav_t_rcvr:.6f})"
-        )
+    for j in range(start, end + 1):
+        nav_t = nav_t_rcvr_sorted[j]
+        raw_offset_s = t_rcvr_meas - nav_t
+        offset_s = normalize_offset_seconds(raw_offset_s)
+        if abs(offset_s) > max_abs_offset_s:
+            continue
 
-    return offset_s
+        t_rcvr_nav = t_rcvr_meas - offset_s
+        try:
+            clk_bias = interpolate_clk_bias(t_rcvr_nav, nav_epochs_sorted, reset_t_internal)
+        except ValueError:
+            continue
+
+        # Convert PPP's clock offset from measurement label to nav epoch time, then compare.
+        error = (clock_offset - offset_s) - clk_bias
+        score = abs(error)
+        if score < best_score:
+            best_score = score
+            best_offset = offset_s
+
+    if best_offset is not None:
+        return best_offset
+
+    # If we cannot find any candidate that both yields a plausible offset and
+    # supports safe clk_bias interpolation, treat it as a hard error. Returning a
+    # heuristic fallback here risks reintroducing the ~1ms ambiguity this function
+    # is meant to resolve.
+    raise ValueError(
+        "Cannot choose measurement-vs-nav offset: no nearby nav candidate produced "
+        "a plausible offset and a usable clk_bias interpolation"
+    )
 
 
 def run(
@@ -981,7 +1014,13 @@ def run(
 
             # Estimate the measurement-vs-nav epoch offset using nav receiver-time tags.
             # Work entirely in InternalTime space.
-            meas_offset = estimate_measurement_epoch_offset(t_rcvr_meas, nav_t_rcvr_sorted)
+            meas_offset = choose_measurement_epoch_offset(
+                t_rcvr_meas,
+                clock_offset,
+                nav_epochs_sorted,
+                nav_t_rcvr_sorted,
+                reset_t_internal,
+            )
             t_rcvr_nav = t_rcvr_meas - meas_offset
 
             # Interpolate clk_bias at the corresponding nav epoch receiver time

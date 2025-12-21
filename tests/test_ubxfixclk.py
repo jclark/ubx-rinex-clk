@@ -19,6 +19,7 @@ from ubxfixclk import (
     abs_seconds_to_gps_week_tow,
     calendar_to_abs_gps_seconds,
     calendar_to_gps_tow,
+    choose_measurement_epoch_offset,
     create_internal_epoch_from_abs,
     create_internal_epoch_from_week_tow,
     days_in_month,
@@ -67,6 +68,58 @@ class TestDaysInMonth:
     def test_invalid_month(self) -> None:
         with pytest.raises(ValueError, match="Invalid month"):
             days_in_month(2025, 13)
+
+
+class TestChooseMeasurementEpochOffset:
+    """Tests for choose_measurement_epoch_offset."""
+
+    def test_avoids_1ms_wrap_ambiguity_near_clock_step(self) -> None:
+        """Prefer the offset that keeps PPP and NAV clock consistent.
+
+        The old nearest-nav heuristic chooses the nav epoch closest
+        in receiver-time and normalizes the difference modulo 1 second.
+        When the receiver clock has a ~1ms step and nav epochs are sparse, two
+        different nav candidates can yield different plausible offsets, and the
+        nearest-time heuristic can pick the wrong one.
+        """
+        nav_epochs_sorted = [
+            NavEpoch(itow_ms=0, t_gps=100.0, clk_bias=0.0, clk_drift=0.0),   # t_rcvr=100.0
+            NavEpoch(itow_ms=0, t_gps=101.0, clk_bias=0.001, clk_drift=0.0),  # t_rcvr=101.001
+        ]
+        nav_t_rcvr_sorted = [e.t_rcvr for e in nav_epochs_sorted]
+        reset_t_internal: list[InternalTime] = []
+
+        t_rcvr_meas: InternalTime = 101.0
+        clock_offset = interpolate_clk_bias(t_rcvr_meas, nav_epochs_sorted, reset_t_internal)
+
+        # Old nearest-nav heuristic (normalize modulo 1 second).
+        nav_t_nearest = min(nav_t_rcvr_sorted, key=lambda t: abs(t - t_rcvr_meas))
+        raw = t_rcvr_meas - nav_t_nearest
+        nearest_int = int(raw + 0.5) if raw >= 0 else -int((-raw) + 0.5)
+        old_offset = raw - float(nearest_int)
+        new_offset = choose_measurement_epoch_offset(
+            t_rcvr_meas,
+            clock_offset,
+            nav_epochs_sorted,
+            nav_t_rcvr_sorted,
+            reset_t_internal,
+        )
+
+        # Nearest-time heuristic selects the 101.001 nav epoch and returns offset=-1ms.
+        assert abs(old_offset + 0.001) < 1e-12
+
+        # The chooser considers nearby nav candidates and returns offset=0.
+        assert abs(new_offset) < 1e-12
+
+        old_clk_bias = interpolate_clk_bias(t_rcvr_meas - old_offset, nav_epochs_sorted, reset_t_internal)
+        new_clk_bias = interpolate_clk_bias(t_rcvr_meas - new_offset, nav_epochs_sorted, reset_t_internal)
+        old_error = (clock_offset - old_offset) - old_clk_bias
+        new_error = (clock_offset - new_offset) - new_clk_bias
+
+        assert abs(new_error) < 1e-12
+        # With the wrong wrap, the residual jumps by ~1ms (exact value depends on
+        # interpolation between nav epochs in this synthetic setup).
+        assert 9e-4 < abs(old_error) < 1.1e-3
 
 
 class TestCalendarToGpsTow:
@@ -1147,10 +1200,6 @@ class TestDatasetErrors:
         clk_path = DATA_DIR / "f9t.20251218.r.clk"
         if not ubx_path.exists() or not clk_path.exists():
             pytest.skip(f"Dataset not available: {ubx_path.name}")
-
-        # This dataset currently contains rare ~±1ms outliers; keep it visible but
-        # don't fail the suite on it until the underlying matching/reset issue is fixed.
-        pytest.xfail("Known ±1ms outliers in f9t.20251218.r; investigate separately.")
         self._test_f9t_dataset(ubx_path, clk_path, min_count=80000)
 
     def test_m8t_20251217_ur_error_statistics(self) -> None:
