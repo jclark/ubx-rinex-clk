@@ -264,6 +264,34 @@ def create_ubx_message(msg_class: int, msg_id: int, payload: bytes) -> bytes:
 class TestParseUbx:
     """Test parse_ubx function."""
 
+    def test_ignores_non_epoch_nav_messages(self) -> None:
+        """Test that non-integer-second iTOW NAV messages are ignored.
+
+        u-center polling can inject additional NAV-TIMEGPS/NAV-CLOCK messages at
+        arbitrary iTOW values; these should not be treated as navigation epochs.
+        """
+        week = 2295
+
+        # Off-epoch NAV-TIMEGPS/NAV-CLOCK (iTOW not divisible by 1000ms)
+        itow_off = 432000500
+        payload_timegps_off = struct.pack('<IiH', itow_off, 0, week) + b'\x00' * 6
+        msg_timegps_off = create_ubx_message(0x01, 0x20, payload_timegps_off)
+        payload_clock_off = struct.pack('<Iii', itow_off, 50000000, 1000) + b'\x00' * 8
+        msg_clock_off = create_ubx_message(0x01, 0x22, payload_clock_off)
+
+        # Valid on-epoch pair
+        itow_on = 432001000
+        payload_timegps_on = struct.pack('<IiH', itow_on, 0, week) + b'\x00' * 6
+        msg_timegps_on = create_ubx_message(0x01, 0x20, payload_timegps_on)
+        payload_clock_on = struct.pack('<Iii', itow_on, 50000000, 1000) + b'\x00' * 8
+        msg_clock_on = create_ubx_message(0x01, 0x22, payload_clock_on)
+
+        ubx_file = io.BytesIO(msg_timegps_off + msg_clock_off + msg_timegps_on + msg_clock_on)
+        nav_epochs, _raw_epochs, _internal_epoch = parse_ubx(ubx_file)
+
+        assert len(nav_epochs) == 1
+        assert nav_epochs[0].itow_ms == itow_on
+
     def test_nav_timegps_and_clock_matching(self) -> None:
         """Test that NAV-CLOCK and NAV-TIMEGPS are matched by iTOW."""
         week = 2295

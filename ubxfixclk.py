@@ -532,6 +532,12 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], Int
         elif msg_class == 0x01 and msg_id == 0x20:  # NAV-TIMEGPS
             if length >= 16:
                 itow, ftow, week = struct.unpack('<IiH', payload[:10])
+                # Ignore polled/async NAV-TIMEGPS messages that do not correspond to the
+                # 1 Hz navigation epoch (integer-second iTOW). u-center polling can inject
+                # additional messages at arbitrary iTOW values.
+                if itow % 1000 != 0:
+                    i = msg_end
+                    continue
                 gps_tow = itow / 1000.0 + ftow / 1e9
                 nav_timegps_by_itow[itow] = (week, gps_tow)
                 if first_nav_timegps is None:
@@ -545,6 +551,11 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], Int
         elif msg_class == 0x01 and msg_id == 0x22:  # NAV-CLOCK
             if length >= 20:
                 itow, clk_b, clk_d = struct.unpack('<Iii', payload[:12])
+                # Ignore polled/async NAV-CLOCK messages that do not correspond to the
+                # 1 Hz navigation epoch (integer-second iTOW).
+                if itow % 1000 != 0:
+                    i = msg_end
+                    continue
                 clk_bias = clk_b / 1e9
                 clk_drift = clk_d / 1e9
                 nav_clock_by_itow[itow] = (clk_bias, clk_drift)
