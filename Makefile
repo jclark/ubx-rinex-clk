@@ -11,7 +11,7 @@ typecheck:
 	.venv/bin/mypy $(SRC_FILES) $(TEST_FILES)
 
 test:
-	.venv/bin/pytest $(TEST_FILES)
+	.venv/bin/pytest -n auto $(TEST_FILES)
 
 check: lint typecheck test
 
