@@ -4,8 +4,9 @@
 Usage: gpst-extract.py YYYYMMDD input.ubx > output.ubx
 
 Each group of messages ends with an RXM-RAWX.
-For each RXM-RAWX on the target date, outputs that group plus
-all messages of the next group except its final RXM-RAWX.
+Outputs all groups whose RXM-RAWX falls on the target date.
+For the final RXM-RAWX on the target date, also output all messages
+after it up to (but not including) the next RXM-RAWX.
 """
 import sys
 import struct
@@ -82,18 +83,24 @@ def main():
             groups.append((gps_date, current_msgs))
             current_msgs = []
 
-    # Output groups on target date, plus trailing messages from next group
+    # Output groups on target date.
+    #
+    # Important: Only append the *trailing* messages from the group after the
+    # final RXM-RAWX of the day. Appending next-group messages for every group
+    # causes duplicated NAV messages in the extracted .ubx.
     stdout = sys.stdout.buffer
-    for i, (gps_date, msgs) in enumerate(groups):
-        if gps_date == target_date:
-            # Output this group
-            for msg in msgs:
+    selected_indices = [i for i, (gps_date, _msgs) in enumerate(groups) if gps_date == target_date]
+    for i in selected_indices:
+        for msg in groups[i][1]:
+            stdout.write(msg)
+
+    # Append messages after the final RXM-RAWX up to the next RXM-RAWX (exclusive).
+    if selected_indices:
+        last_i = selected_indices[-1]
+        if last_i + 1 < len(groups):
+            next_msgs = groups[last_i + 1][1]
+            for msg in next_msgs[:-1]:
                 stdout.write(msg)
-            # Output next group's messages except the final RXM-RAWX
-            if i + 1 < len(groups):
-                next_msgs = groups[i + 1][1]
-                for msg in next_msgs[:-1]:
-                    stdout.write(msg)
 
 
 if __name__ == '__main__':
