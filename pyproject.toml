@@ -16,6 +16,9 @@ dev = [
     "ruff>=0.1.0",
 ]
 
+[tool.setuptools]
+packages = []
+
 [tool.mypy]
 strict = true
 

@@ -1,6 +1,9 @@
 SRC_FILES=fixobstime.py ubxfixclk.py
 TEST_FILES=tests/test_fixobstime.py tests/test_ubxfixclk.py
 
+dev-deps:
+	.venv/bin/pip install -e ".[dev]"
+
 lint:
 	.venv/bin/ruff check $(SRC_FILES)
 
@@ -12,4 +15,4 @@ test:
 
 check: lint typecheck test
 
-.PHONY: lint typecheck test check
+.PHONY: dev-deps lint typecheck test check
