@@ -41,9 +41,14 @@ DISCONTINUITY_MAX = 0.0011  # 1.1 ms
 
 # Internal time representation
 # InternalTime is an offset in seconds from internal_epoch (float64).
+# Important: for nanosecond-level work, avoid constructing "absolute GPS seconds"
+# as a single large float like `week * SECONDS_PER_WEEK + tow`. At ~1.4e9 seconds
+# since GPS epoch, float64 spacing is ~2e-7 seconds (hundreds of ns). For
+# InternalTime computations, form the (week*SECONDS_PER_WEEK - internal_epoch)
+# difference in integer space first, then add the (small) TOW float.
 # This representation:
 # - Is immune to GPS week rollovers (time is monotonic)
-# - Keeps magnitudes small for sub-nanosecond float64 precision
+# - Keeps magnitudes small for good float64 precision
 # - Makes epoch matching unambiguous across week boundaries
 InternalTime: TypeAlias = float
 
@@ -240,17 +245,10 @@ def calendar_to_gps_tow(
     # Subtract days from Jan 1 1980 to Jan 6 1980 (GPS epoch)
     total_days -= 5  # Jan 6 is day 6, so 5 days after Jan 1
 
-    # Calculate total seconds since GPS epoch
-    total_seconds = (
-        total_days * SECONDS_PER_DAY
-        + hour * 3600
-        + minute * 60
-        + second
-    )
-
-    # Calculate week and time-of-week
-    gps_week = int(total_seconds // SECONDS_PER_WEEK)
-    tow = total_seconds % SECONDS_PER_WEEK
+    # Avoid constructing a single huge float (precision loss at ns scale).
+    gps_week = total_days // 7
+    day_of_week = total_days - gps_week * 7
+    tow = day_of_week * SECONDS_PER_DAY + (hour * 3600 + minute * 60 + second)
 
     return gps_week, tow
 
@@ -396,6 +394,11 @@ def to_internal(t_abs: float, internal_epoch: int) -> InternalTime:
     return t_abs - internal_epoch
 
 
+def week_tow_to_internal(week: int, tow_s: float, internal_epoch: InternalEpoch) -> InternalTime:
+    """Convert GPS week/TOW to InternalTime without large-float precision loss."""
+    return tow_s + float(week * SECONDS_PER_WEEK - internal_epoch)
+
+
 def from_internal(t: InternalTime, internal_epoch: int) -> float:
     """Convert internal time to absolute GPS seconds.
 
@@ -450,8 +453,9 @@ def create_internal_epoch_from_week_tow(week: int, tow_s: float) -> InternalEpoc
     Returns:
         InternalEpoch (integer seconds since GPS epoch)
     """
-    t_abs = gps_week_tow_to_abs_seconds(week, tow_s)
-    return int(t_abs)
+    # Avoid float construction: week*SECONDS_PER_WEEK is exact integer seconds.
+    # int(tow_s) truncates the fractional part, matching int(week*... + tow_s) for tow_s >= 0.
+    return week * SECONDS_PER_WEEK + int(tow_s)
 
 
 def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], InternalEpoch]:
@@ -557,9 +561,7 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], Int
     # Convert paired nav epochs to InternalTime
     nav_epochs: list[NavEpoch] = []
     for itow, week, gps_tow, clk_bias, clk_drift in paired_nav_epochs:
-        # Convert GPS time to absolute seconds, then to InternalTime
-        t_abs = gps_week_tow_to_abs_seconds(week, gps_tow)
-        t_gps = to_internal(t_abs, internal_epoch)
+        t_gps = week_tow_to_internal(week, gps_tow, internal_epoch)
 
         nav_epochs.append(NavEpoch(
             itow_ms=itow,
@@ -571,8 +573,7 @@ def parse_ubx(ubx_stream: BinaryIO) -> tuple[list[NavEpoch], list[RawEpoch], Int
     # Convert raw epochs to InternalTime
     raw_epochs: list[RawEpoch] = []
     for week, rcv_tow, reset_flag in raw_epochs_raw:
-        t_rcv_abs = gps_week_tow_to_abs_seconds(week, rcv_tow)
-        t_rcv = to_internal(t_rcv_abs, internal_epoch)
+        t_rcv = week_tow_to_internal(week, rcv_tow, internal_epoch)
         raw_epochs.append(RawEpoch(t_rcv=t_rcv, reset_flag=reset_flag))
 
     return nav_epochs, raw_epochs, internal_epoch
@@ -866,6 +867,7 @@ def estimate_measurement_epoch_offset(
         raise ValueError("No navigation epochs available")
 
     nav_idx = find_nearest_index(rcv_tow_meas, nav_t_rcvr_sorted)
+
     nav_t_rcvr = nav_t_rcvr_sorted[nav_idx]
     raw_offset_s = rcv_tow_meas - nav_t_rcvr
     offset_s = normalize_offset_seconds(raw_offset_s)
@@ -937,8 +939,7 @@ def run(
 
             # The CLK epoch time corresponds to the measurement epoch label (from the .obs/.clk).
             # Convert CLK epoch to InternalTime for matching across week boundaries.
-            t_clk_abs = gps_week_tow_to_abs_seconds(week, tow)
-            t_clk_internal = to_internal(t_clk_abs, internal_epoch)
+            t_clk_internal = week_tow_to_internal(week, tow, internal_epoch)
             ms_tick_clk = internal_ms_tick(t_clk_internal)
 
             # Match by InternalTime millisecond tick (monotonic across week boundaries).

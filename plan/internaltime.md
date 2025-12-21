@@ -39,6 +39,15 @@ t_abs = gps_week * 604800 + tow_seconds
 
 with the GPS epoch origin as 1980-01-06 00:00:00 GPST.
 
+Implementation note: `t_abs` is a *conceptual* axis. In code, avoid building a single
+large `float64` for `t_abs` and then subtracting `internal_epoch` if you care about
+nanosecond-level accuracy, because float64 spacing at ~1.4e9 seconds is O(1e-7)s.
+Instead compute the shifted value directly:
+
+```
+t_internal = tow_seconds + float(gps_week * 604800 - internal_epoch)
+```
+
 Notes:
 - This is GPST, not UTC; do not apply leap seconds.
 - You still need week numbers where available (UBX gives week in multiple messages).
@@ -318,4 +327,3 @@ Phase 2 work (for next session):
   - [ ] Reset detection works across week boundaries
   - [ ] Interpolation respects resets in internal time domain
 - [ ] Integration tests on real datasets (f9t, m8t) produce equivalent results to previous version
-
