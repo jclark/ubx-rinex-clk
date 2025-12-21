@@ -4,8 +4,8 @@
 # Uncompressed observation files (we commit .obs.gz)
 *.obs
 
-# PPP result archives
-*.ppp.zip
+# Result archives
+*.zip
 
 # Error/warning logs
 *.txt
