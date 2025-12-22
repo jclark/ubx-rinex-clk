@@ -29,8 +29,13 @@ TI_FILES = $(M8T_TI_FILES) $(F9T_TI_FILES)
 # Generate -obs targets for each date: builds .obs.gz files
 $(DATES:%=%-obs): %-obs: m8t.%.obs.gz f9t.%.obs.gz
 
-# Generate -ti targets for each date: builds .ti.gps.jsonl (which depend on .obs.gz)
-$(DATES:%=%-ti): %-ti: $(filter %.%.ti.gps.jsonl,$(TI_FILES))
+# Generate -r targets for each date: builds rapid CLK TI files
+$(DATES:%=%-r): %-r: m8t.%.csrs_ppp_r.ti.gps.jsonl f9t.%.csrs_ppp_r.ti.gps.jsonl
+
+# Generate -ur targets for each date: builds ultra-rapid CLK TI files
+$(DATES:%=%-ur): %-ur: m8t.%.csrs_ppp_ur.ti.gps.jsonl f9t.%.csrs_ppp_ur.ti.gps.jsonl
+
+UBXFIXCLK_FLAGS=--stats
 
 help:
 	@echo "Available targets:"
@@ -39,7 +44,8 @@ help:
 	@echo "  obs-gz      - Create compressed observation files: $(OBS_GZ_FILES)"
 	@echo "  ti          - Create time-interval JSONL files: $(TI_FILES)"
 	@echo "  YYYYMMDD-obs - Build .obs.gz files for specific date (e.g., make 20251221-obs)"
-	@echo "  YYYYMMDD-ti  - Build .ti.gps.jsonl for date (e.g., make 20251221-ti)"
+	@echo "  YYYYMMDD-r   - Build rapid TI files for specific date (e.g., make 20251221-r)"
+	@echo "  YYYYMMDD-ur  - Build ultra-rapid TI files for specific date (e.g., make 20251221-ur)"
 	@echo "  clean       - Remove generated files that are not committed"
 	@echo ""
 	@echo "Available dates: $(DATES)"
@@ -73,10 +79,10 @@ $(F9T_UBX_FILES): f9t.ubx
 
 # Generate time-interval JSONL from UBX and CLK files
 %.csrs_ppp_r.ti.gps.jsonl: %.r.clk %.ubx
-	../ubxfixclk.py $(word 2,$^) $< -j > $@
+	../ubxfixclk.py $(UBXFIXCLK_FLAGS) $(word 2,$^) $< -j > $@
 
 %.csrs_ppp_ur.ti.gps.jsonl: %.ur.clk %.ubx
-	../ubxfixclk.py $(word 2,$^) $< -j > $@
+	../ubxfixclk.py $(UBXFIXCLK_FLAGS) $(word 2,$^) $< -j > $@
 
 # Create augmented JSONL files with decoded timing fields (bin field removed)
 %-aug.jsonl: %.jsonl ../augment_ubx.py
@@ -85,4 +91,4 @@ $(F9T_UBX_FILES): f9t.ubx
 clean:
 	rm -f *-aug.jsonl *.obs
 
-.PHONY: help obs ubx ti clean $(DATES:%=%-obs) $(DATES:%=%-ti)
+.PHONY: help obs ubx ti clean $(DATES:%=%-obs) $(DATES:%=%-r) $(DATES:%=%-ur)
