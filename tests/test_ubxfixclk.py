@@ -1132,22 +1132,17 @@ class TestDatasetErrors:
     M8T_AVG_RANGE = (-20e-9, 20e-9)
 
     @staticmethod
-    def _test_f9t_dataset(
-        ubx_file: Path,
-        clk_file: Path,
-        *,
-        min_count: int = 50000,
-    ) -> None:
+    def _test_f9t_dataset(date: int | str, clk_type: str, min_count: int) -> None:
         """Helper to test F9T (ZED-F9T dual-band receiver) dataset.
 
         Args:
-            ubx_file: Path to .ubx file
-            clk_file: Path to .clk file
+            date: Date as YYYYMMDD (int or str)
+            clk_type: Clock solution type ("ur" for ultra-rapid, "r" for rapid)
             min_count: Minimum expected number of epochs
         """
         assert_error_stats_in_range(
-            ubx_file,
-            clk_file,
+            DATA_DIR / f"f9t.{date}.ubx",
+            DATA_DIR / f"f9t.{date}.{clk_type}.clk",
             min_count=min_count,
             max_abs_range=TestDatasetErrors.F9T_MAX_ABS_RANGE,
             avg_abs_range=TestDatasetErrors.F9T_AVG_ABS_RANGE,
@@ -1155,22 +1150,17 @@ class TestDatasetErrors:
         )
 
     @staticmethod
-    def _test_m8t_dataset(
-        ubx_file: Path,
-        clk_file: Path,
-        *,
-        min_count: int = 50000,
-    ) -> None:
+    def _test_m8t_dataset(date: int | str, clk_type: str, min_count: int) -> None:
         """Helper to test M8T (NEO-M8T single-band receiver) dataset.
 
         Args:
-            ubx_file: Path to .ubx file
-            clk_file: Path to .clk file
+            date: Date as YYYYMMDD (int or str)
+            clk_type: Clock solution type ("ur" for ultra-rapid, "r" for rapid)
             min_count: Minimum expected number of epochs
         """
         assert_error_stats_in_range(
-            ubx_file,
-            clk_file,
+            DATA_DIR / f"m8t.{date}.ubx",
+            DATA_DIR / f"m8t.{date}.{clk_type}.clk",
             min_count=min_count,
             max_abs_range=TestDatasetErrors.M8T_MAX_ABS_RANGE,
             avg_abs_range=TestDatasetErrors.M8T_AVG_ABS_RANGE,
@@ -1182,35 +1172,22 @@ class TestDatasetErrors:
 
         The ZED-F9T is a dual-band receiver.
         """
-        self._test_f9t_dataset(
-            DATA_DIR / "f9t.20251217.ubx",
-            DATA_DIR / "f9t.20251217.ur.clk",
-        )
+        self._test_f9t_dataset(20251217, "ur", 50000)
 
     def test_f9t_20251217_r_error_statistics(self) -> None:
         """Test that f9t rapid clock for 2025-12-17 produces expected error statistics."""
-        self._test_f9t_dataset(
-            DATA_DIR / "f9t.20251217.ubx",
-            DATA_DIR / "f9t.20251217.r.clk",
-        )
+        self._test_f9t_dataset(20251217, "r", 50000)
 
     def test_f9t_20251218_r_error_statistics(self) -> None:
         """Test that f9t rapid clock for 2025-12-18 produces expected error statistics."""
-        ubx_path = DATA_DIR / "f9t.20251218.ubx"
-        clk_path = DATA_DIR / "f9t.20251218.r.clk"
-        if not ubx_path.exists() or not clk_path.exists():
-            pytest.skip(f"Dataset not available: {ubx_path.name}")
-        self._test_f9t_dataset(ubx_path, clk_path, min_count=80000)
+        self._test_f9t_dataset(20251218, "r", 80000)
 
     def test_m8t_20251217_ur_error_statistics(self) -> None:
         """Test that m8t ultra-rapid clock for 2025-12-17 produces expected error statistics.
 
         The NEO-M8T is a single-band receiver.
         """
-        self._test_m8t_dataset(
-            DATA_DIR / "m8t.ubx",
-            DATA_DIR / "m8t.20251217.ur.clk",
-        )
+        self._test_m8t_dataset(20251217, "ur", 50000)
 
     def test_m8t_20251217_r_error_statistics(self) -> None:
         """Test that m8t rapid clock for 2025-12-17 produces expected error statistics.
@@ -1218,11 +1195,7 @@ class TestDatasetErrors:
         The NEO-M8T is a single-band receiver.
         Rapid clock solutions are updated more frequently than ultra-rapid.
         """
-        self._test_m8t_dataset(
-            DATA_DIR / "m8t.20251217.ubx",
-            DATA_DIR / "m8t.20251217.r.clk",
-            min_count=50000,
-        )
+        self._test_m8t_dataset(20251217, "r", 50000)
 
     def test_m8t_20251218_r_error_statistics(self) -> None:
         """Test that m8t rapid clock for 2025-12-18 produces expected error statistics.
@@ -1230,11 +1203,19 @@ class TestDatasetErrors:
         The NEO-M8T is a single-band receiver.
         Rapid clock solutions are updated more frequently than ultra-rapid.
         """
-        self._test_m8t_dataset(
-            DATA_DIR / "m8t.20251218.ubx",
-            DATA_DIR / "m8t.20251218.r.clk",
-            min_count=80000,
-        )
+        self._test_m8t_dataset(20251218, "r", 80000)
+
+    def test_f9t_20251219_r_error_statistics(self) -> None:
+        """Test that f9t rapid clock for 2025-12-19 produces expected error statistics."""
+        self._test_f9t_dataset(20251219, "r", 80000)
+
+    def test_m8t_20251219_r_error_statistics(self) -> None:
+        """Test that m8t rapid clock for 2025-12-19 produces expected error statistics.
+
+        The NEO-M8T is a single-band receiver.
+        Rapid clock solutions are updated more frequently than ultra-rapid.
+        """
+        self._test_m8t_dataset(20251219, "r", 80000)
 
 
 class TestWeekBoundaryMatching:
