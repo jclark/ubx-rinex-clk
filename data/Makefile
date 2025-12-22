@@ -22,13 +22,27 @@ F9T_TI_FILES = $(F9T_R_TI_FILES) $(F9T_UR_TI_FILES)
 
 TI_FILES = $(M8T_TI_FILES) $(F9T_TI_FILES)
 
+# Date-specific targets built from DATES variable
+# Usage: make 20251217-obs   (builds .obs.gz only)
+#        make 20251217-ti    (builds .ti.gps.jsonl, which also builds .obs.gz)
+
+# Generate -obs targets for each date: builds .obs.gz files
+$(DATES:%=%-obs): %-obs: m8t.%.obs.gz f9t.%.obs.gz
+
+# Generate -ti targets for each date: builds .ti.gps.jsonl (which depend on .obs.gz)
+$(DATES:%=%-ti): %-ti: $(filter %.%.ti.gps.jsonl,$(TI_FILES))
+
 help:
 	@echo "Available targets:"
-	@echo "  obs      - Create RINEX observation files: $(OBS_FILES)"
-	@echo "  ubx      - Create UBX files: $(UBX_FILES)"
-	@echo "  obs-gz   - Create compressed observation files: $(OBS_GZ_FILES)"
-	@echo "  ti       - Create time-interval JSONL files: $(TI_FILES)"
-	@echo "  clean    - Remove generated files that are not committed"
+	@echo "  obs         - Create RINEX observation files: $(OBS_FILES)"
+	@echo "  ubx         - Create UBX files: $(UBX_FILES)"
+	@echo "  obs-gz      - Create compressed observation files: $(OBS_GZ_FILES)"
+	@echo "  ti          - Create time-interval JSONL files: $(TI_FILES)"
+	@echo "  YYYYMMDD-obs - Build .obs.gz files for specific date (e.g., make 20251221-obs)"
+	@echo "  YYYYMMDD-ti  - Build .ti.gps.jsonl for date (e.g., make 20251221-ti)"
+	@echo "  clean       - Remove generated files that are not committed"
+	@echo ""
+	@echo "Available dates: $(DATES)"
 
 obs-gz: $(OBS_GZ_FILES)
 
@@ -71,4 +85,4 @@ $(F9T_UBX_FILES): f9t.ubx
 clean:
 	rm -f *-aug.jsonl *.obs
 
-.PHONY: help obs ubx ti clean
+.PHONY: help obs ubx ti clean $(DATES:%=%-obs) $(DATES:%=%-ti)
