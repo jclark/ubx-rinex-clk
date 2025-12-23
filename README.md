@@ -21,30 +21,57 @@ It requires a UBX receiver that can output RAW measurements.
 
 ## Usage
 
-This is a command-line program. Run it from a terminal:
+Run the program from a terminal:
 
 ```bash
 python3 ubxfixclk.py data.ubx data.clk > data.txt
-python3 ubxfixclk.py -j data.ubx data.clk > data.jsonl
 ```
 
-## Output format
+For each entry in the .clk file, the output has one line with two fields: an RFC3339 timestamp and the time solution error in seconds (12 decimal places). The time solution error is the difference between the GPS receiver's real-time estimate of GPS time and the PPP service's estimate of GPS time corresponding to the measurement epoch in the RINEX observation file.
 
-For each entry in the .clk file, the output has one line with two fields:
-- RFC3339 timestamp
-- the time-solution error in seconds, 12 decimal places, giving the difference between the GPS receiver's real-time estimate of GPS time and the PPP service's estimate of GPS time corresponding to the measurement epoch in the RINEX observation file.
-
-The default format is plain text:
+Example output:
 
 ```
 2025-12-17T08:13:50.008Z  0.000000176468
 ```
 
-With `-j/--jsonl`, the format is JSON Lines, with each line being JSON:
+## Options
 
-```json
-{"tRead":"2025-12-17T08:13:49.008Z","interval":"0.000000175500", chan: "A->B"}
+With the `-j` or `--jsonl` flag, the output will be in JSON Lines format.
+
+```bash
+python3 ubxfixclk.py -j data.ubx data.clk > data.jsonl
 ```
 
-You can use the --chan option to change the `"chan"` value.
+This format is designed to be semantically (but not syntactically) compatible with what a TAPR TICC would output in interval mode, when the reference is connected to channel A,
+and the DUT is connected to channel B. In this mode, the TICC measures the intervals B - A. Each line of output is JSON with three fields:
+
+- `interval`: timing measurement (in seconds, 12 decimal places)
+- `chan`: channel identifier (default "A->B")
+- `tRead`: a RFC3339 timestamp specifying when the measurement was made (corresponds to when a logging program would have read the output of the TICC)
+
+Example output:
+
+```json
+{"tRead":"2025-12-17T08:13:49.008Z","interval":"0.000000175500","chan":"A->B"}
+```
+
+The default channel identifer `A->B` can be changed with the `--chan` option:
+
+```bash
+python3 ubxfixclk.py -j --chan="REF->DUT" data.ubx data.clk > data.jsonl
+```
+
+JSONL output by default uses an opposite sign convention from text output:
+* With text output, the measurement is the receiver's *clock error*.
+* With JSONL output, the measurement is the *PPS timing error*.
+
+Both represent DUT − reference, but they differ in sign because clock error and PPS timing error have opposite sign relationships. When the receiver's internal clock is ahead of true time, the clock error is positive, but the PPS edge fires early in true time, resulting in a negative PPS timing error. When the clock is behind, the clock error is negative but the PPS timing error is positive.
+
+You can use the `--sign` option to flip this:
+
+```bash
+python3 ubxfixclk.py --sign=pps data.ubx data.clk > data.txt
+python3 ubxfixclk.py -j --sign=clock data.ubx data.clk > data.jsonl
+```
 

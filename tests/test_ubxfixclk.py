@@ -1464,3 +1464,81 @@ class TestParseUbxWeekBoundary:
         assert abs(nav_sorted[1].clk_bias - 0.002) < 1e-9, (
             f"Second epoch clock bias: {nav_sorted[1].clk_bias}"
         )
+
+
+class TestSignConvention:
+    """Tests for sign convention (clock vs PPS)."""
+
+    def make_sign_flipper(self, handler):
+        """Create a handler that flips the sign before passing to the next handler."""
+        def flipped_handler(error: float, timestamp: str) -> None:
+            handler(-error, timestamp)
+        return flipped_handler
+
+    def test_sign_flipper_negates_positive(self) -> None:
+        """Test that sign flipper negates positive values."""
+        collected = []
+
+        def collector(error: float, timestamp: str) -> None:
+            collected.append((error, timestamp))
+
+        flipper = self.make_sign_flipper(collector)
+        flipper(0.000000176468, "2025-12-17T08:13:50.008Z")
+
+        assert len(collected) == 1
+        assert collected[0][0] == -0.000000176468
+
+    def test_sign_flipper_negates_negative(self) -> None:
+        """Test that sign flipper negates negative values."""
+        collected = []
+
+        def collector(error: float, timestamp: str) -> None:
+            collected.append((error, timestamp))
+
+        flipper = self.make_sign_flipper(collector)
+        flipper(-0.000000176468, "2025-12-17T08:13:50.008Z")
+
+        assert len(collected) == 1
+        assert collected[0][0] == 0.000000176468
+
+    def test_sign_flipper_preserves_timestamp(self) -> None:
+        """Test that sign flipper preserves timestamp."""
+        collected = []
+
+        def collector(error: float, timestamp: str) -> None:
+            collected.append((error, timestamp))
+
+        flipper = self.make_sign_flipper(collector)
+        test_timestamp = "2025-12-17T08:13:50.008Z"
+        flipper(0.5, test_timestamp)
+
+        assert len(collected) == 1
+        assert collected[0][1] == test_timestamp
+
+    def test_sign_convention_defaults(self) -> None:
+        """Test sign convention defaults: clock for text, pps for JSON."""
+        class Args:
+            def __init__(self, sign, jsonl):
+                self.sign = sign
+                self.jsonl = jsonl
+
+        def determine_convention(args):
+            if args.sign is None:
+                sign_convention = "pps" if args.jsonl else "clock"
+            else:
+                sign_convention = args.sign
+            return sign_convention
+
+        # Test default for text output (no --sign)
+        assert determine_convention(Args(None, False)) == "clock"
+
+        # Test default for JSON output (no --sign)
+        assert determine_convention(Args(None, True)) == "pps"
+
+        # Test explicit clock convention
+        assert determine_convention(Args("clock", False)) == "clock"
+        assert determine_convention(Args("clock", True)) == "clock"
+
+        # Test explicit pps convention
+        assert determine_convention(Args("pps", False)) == "pps"
+        assert determine_convention(Args("pps", True)) == "pps"

@@ -1059,11 +1059,31 @@ def main(argv: list[str]) -> None:
         help="Output in JSON Lines format (default: plain text)"
     )
     parser.add_argument(
+        "--sign", choices=["clock", "pps"],
+        help="Sign convention: 'clock' for receiver clock error (matches .clk file), "
+             "'pps' for PPS edge timing (sign-flipped compared to .clk file). "
+             "Default: 'clock' for text, 'pps' for JSON."
+    )
+    parser.add_argument(
         "--stats", action="store_true",
         help="Print statistics summary to stderr after processing"
     )
 
     args = parser.parse_args(argv)
+
+    # Determine sign convention: default to 'clock' for text, 'pps' for JSON
+    if args.sign is None:
+        sign_convention = "pps" if args.jsonl else "clock"
+    else:
+        sign_convention = args.sign
+
+    def make_sign_flipper(
+        handler: Callable[[float, str], None],
+    ) -> Callable[[float, str], None]:
+        """Create a handler that flips the sign before passing to the next handler."""
+        def flipped_handler(error: float, timestamp: str) -> None:
+            handler(-error, timestamp)
+        return flipped_handler
 
     def write_json_line(error: float, t_read: str) -> None:
         try:
@@ -1088,6 +1108,10 @@ def main(argv: list[str]) -> None:
             sys.exit(0)
 
     output_fn = write_json_line if args.jsonl else write_text_line
+
+    # Apply sign flip if using PPS convention
+    if sign_convention == "pps":
+        output_fn = make_sign_flipper(output_fn)
 
     # Create stats collector if --stats is enabled
     stats_collector = StatsCollector() if args.stats else None
