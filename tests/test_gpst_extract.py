@@ -3,7 +3,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 UBX_SYNC = b"\xb5\x62"
 
 
@@ -66,4 +65,75 @@ def test_extract_does_not_duplicate_next_group_nav(tmp_path: Path) -> None:
 
     assert extracted is not None, "probe failed to find the date for group_a"
     assert extracted.count(group_b_pre) == 1
+
+
+def test_extract_skips_duplicate_zero_tow(tmp_path: Path) -> None:
+    """Ensure the extractor skips ALL rcv_tow=0.0 when there are duplicates.
+
+    The M8T receiver outputs multiple RXM-RAWX at rcv_tow=0 during GPS week
+    rollover. The extractor should skip all of them.
+    """
+    week = 2398  # Week starting 2025-12-21 (Sunday)
+
+    # Four RXM-RAWX at rcv_tow=0.0, simulating M8T bug
+    group_dup1 = rawx(0.0, week)
+    group_dup2 = rawx(0.0, week)
+    group_dup3 = rawx(0.0, week)
+    group_dup4 = rawx(0.0, week)
+    group_next = rawx(1.0, week)
+
+    inp = tmp_path / "in.ubx"
+    inp.write_bytes(group_dup1 + group_dup2 + group_dup3 + group_dup4 + group_next)
+
+    res = subprocess.run(
+        [sys.executable, "gpst-extract.py", "20251221", str(inp)],
+        cwd=Path(__file__).resolve().parents[1],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+
+    extracted = res.stdout
+
+    # Should contain NO RXM-RAWX at rcv_tow=0 (all duplicates skipped)
+    rawx_zero = rawx(0.0, week)
+    assert extracted.count(rawx_zero) == 0, f"Expected 0 RXM-RAWX at tow=0, got {extracted.count(rawx_zero)}"
+
+    # Should contain the RXM-RAWX at rcv_tow=1
+    rawx_one = rawx(1.0, week)
+    assert rawx_one in extracted
+
+
+def test_extract_keeps_single_zero_tow(tmp_path: Path) -> None:
+    """Ensure the extractor keeps a single rcv_tow=0.0 observation.
+
+    Valid receivers may output a single observation at rcv_tow=0.0.
+    The extractor should keep it.
+    """
+    week = 2398  # Week starting 2025-12-21 (Sunday)
+
+    # Single RXM-RAWX at rcv_tow=0.0 (valid case)
+    group_zero = rawx(0.0, week)
+    group_next = rawx(1.0, week)
+
+    inp = tmp_path / "in.ubx"
+    inp.write_bytes(group_zero + group_next)
+
+    res = subprocess.run(
+        [sys.executable, "gpst-extract.py", "20251221", str(inp)],
+        cwd=Path(__file__).resolve().parents[1],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+
+    extracted = res.stdout
+
+    # Should contain the single RXM-RAWX at rcv_tow=0
+    rawx_zero = rawx(0.0, week)
+    assert extracted.count(rawx_zero) == 1, f"Expected 1 RXM-RAWX at tow=0, got {extracted.count(rawx_zero)}"
+
+    # Should also contain the RXM-RAWX at rcv_tow=1
+    rawx_one = rawx(1.0, week)
+    assert rawx_one in extracted
 

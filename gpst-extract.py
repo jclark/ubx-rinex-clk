@@ -8,8 +8,8 @@ Outputs all groups whose RXM-RAWX falls on the target date.
 For the final RXM-RAWX on the target date, also output all messages
 after it up to (but not including) the next RXM-RAWX.
 """
-import sys
 import struct
+import sys
 from datetime import datetime, timedelta
 
 UBX_SYNC = b'\xb5\x62'
@@ -38,8 +38,11 @@ def parse_ubx_messages(data: bytes):
         i = msg_end
 
 
-def get_rxm_rawx_gps_date(payload: bytes) -> str | None:
-    """Extract GPS date (YYYYMMDD) from RXM-RAWX payload."""
+def get_rxm_rawx_gps_info(payload: bytes) -> tuple[str, int, float] | None:
+    """Extract GPS date and timestamp from RXM-RAWX payload.
+
+    Returns (date_str, week, rcv_tow) or None if payload is invalid.
+    """
     if len(payload) < 12:
         return None
     try:
@@ -47,7 +50,7 @@ def get_rxm_rawx_gps_date(payload: bytes) -> str | None:
         week = struct.unpack('<H', payload[8:10])[0]
         gps_epoch = datetime(1980, 1, 6, 0, 0, 0)
         gps_time = gps_epoch + timedelta(weeks=week, seconds=rcv_tow)
-        return gps_time.strftime('%Y%m%d')
+        return (gps_time.strftime('%Y%m%d'), week, rcv_tow)
     except Exception:
         return None
 
@@ -73,13 +76,31 @@ def main():
     # Group = (gps_date, [messages including final RXM-RAWX])
     groups = []
     current_msgs = []
+    zero_tow_groups = []  # Buffer for rcv_tow=0.0 (M8T bug detection)
 
     for class_id, msg_id, payload, full_msg in parse_ubx_messages(data):
         is_rxm_rawx = (class_id == 0x02 and msg_id == 0x15)
         current_msgs.append(full_msg)
 
         if is_rxm_rawx:
-            gps_date = get_rxm_rawx_gps_date(payload)
+            info = get_rxm_rawx_gps_info(payload)
+            if info is None:
+                gps_date, rcv_tow = None, None
+            else:
+                gps_date, week, rcv_tow = info
+
+            # Handle rcv_tow=0.0: buffer and only keep if exactly one (M8T bug
+            # outputs multiple at week rollover, valid receivers output one)
+            if rcv_tow == 0.0:
+                zero_tow_groups.append((gps_date, current_msgs))
+                current_msgs = []
+                continue
+
+            # Flush zero_tow buffer - only keep if exactly one
+            if len(zero_tow_groups) == 1:
+                groups.extend(zero_tow_groups)
+            zero_tow_groups = []
+
             groups.append((gps_date, current_msgs))
             current_msgs = []
 
