@@ -3,9 +3,9 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "fixobstime"
+name = "ubx-rinex-clk"
 version = "0.1.0"
-description = "Pre-correct RINEX observation timestamps from receiver time to estimated GPS time"
+description = "Tools for processing u-blox GNSS data and RINEX observations"
 requires-python = ">=3.10"
 dependencies = []
 
@@ -32,5 +32,3 @@ select = ["E", "F", "W", "I", "N", "UP"]
 
 [tool.ruff.lint.per-file-ignores]
 "augment_ubx.py" = ["N806"]
-"fixobstime.py" = ["E501", "N802", "N803", "N806", "N815"]
-"tests/test_fixobstime.py" = ["N803", "N806"]

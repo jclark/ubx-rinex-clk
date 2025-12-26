@@ -1,1 +1,1 @@
-# Tests for fixobstime
+# Tests for ubx-rinex-clk

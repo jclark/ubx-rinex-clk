@@ -1,5 +1,5 @@
-SRC_FILES=fixobstime.py ubxfixclk.py
-TEST_FILES=tests/test_fixobstime.py tests/test_ubxfixclk.py
+SRC_FILES=ubxfixclk.py
+TEST_FILES=tests/test_ubxfixclk.py
 
 dev-deps:
 	.venv/bin/pip install -e ".[dev]"
