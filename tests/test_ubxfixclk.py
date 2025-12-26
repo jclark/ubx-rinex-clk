@@ -1,5 +1,6 @@
 """Unit tests for ubxfixclk GPS time utilities."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 import io
@@ -1469,7 +1470,7 @@ class TestParseUbxWeekBoundary:
 class TestSignConvention:
     """Tests for sign convention (clock vs PPS)."""
 
-    def make_sign_flipper(self, handler):
+    def make_sign_flipper(self, handler: Callable[[float, str], None]) -> Callable[[float, str], None]:
         """Create a handler that flips the sign before passing to the next handler."""
         def flipped_handler(error: float, timestamp: str) -> None:
             handler(-error, timestamp)
@@ -1518,11 +1519,11 @@ class TestSignConvention:
     def test_sign_convention_defaults(self) -> None:
         """Test sign convention defaults: clock for text, pps for JSON."""
         class Args:
-            def __init__(self, sign, jsonl):
+            def __init__(self, sign: str | None, jsonl: bool) -> None:
                 self.sign = sign
                 self.jsonl = jsonl
 
-        def determine_convention(args):
+        def determine_convention(args: "Args") -> str:
             if args.sign is None:
                 sign_convention = "pps" if args.jsonl else "clock"
             else:

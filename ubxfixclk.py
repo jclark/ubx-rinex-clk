@@ -1107,7 +1107,7 @@ def main(argv: list[str]) -> None:
         except BrokenPipeError:
             sys.exit(0)
 
-    output_fn = write_json_line if args.jsonl else write_text_line
+    output_fn: Callable[[float, str], None] = write_json_line if args.jsonl else write_text_line
 
     # Apply sign flip if using PPS convention
     if sign_convention == "pps":
