@@ -3,6 +3,8 @@
 `ubxfixclk` allows you to estimate the accuracy of the PPS output of a UBX GPS receiver.
 It requires a UBX receiver that can output RAW measurements.
 
+See [ALGORITHM.md](ALGORITHM.md) for a description of how it works.
+
 ## Installation
 
 `ubxfixclk` has no external dependencies and requires only Python 3.10 or later. Download the [`ubxfixclk.py`](ubxfixclk.py) script to use it.
@@ -18,6 +20,8 @@ It requires a UBX receiver that can output RAW measurements.
 3. Upload the obs.gz file to CSRS-PPP service.
 4. When the results are emailed back, extract the .clk file from the full_output.zip
 5. Run ubxfixclk with the original .ubx file and the .clk file to produce the final output.
+
+## How it works
 
 ## Usage
 
