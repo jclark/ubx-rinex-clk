@@ -35,7 +35,7 @@ If you have problems, comments, questions, please [open an issue](https://github
 
 ## Installation
 
-`ubxfixclk` has no external dependencies and requires only Python 3.10 or later. Download the [`ubxfixclk.py`](ubxfixclk.py) script to use it.
+`ubxfixclk` has no external dependencies and requires only Python 3.9 or later. Download the [`ubxfixclk.py`](ubxfixclk.py) script to use it.
 
 ## Usage
 
@@ -92,3 +92,24 @@ You can use the `--sign` option to flip this:
 python3 ubxfixclk.py --sign=pps data.ubx data.clk > data.txt
 python3 ubxfixclk.py -j --sign=clock data.ubx data.clk > data.jsonl
 ```
+
+## Development
+
+To set up a development environment:
+
+1. Create a virtual environment:
+```bash
+python3 -m venv .venv
+```
+
+2. Upgrade pip to ensure good dependency resolution:
+```bash
+.venv/bin/python3 -m pip install --upgrade pip
+```
+
+3. Install development dependencies:
+```bash
+make dev-deps
+```
+
+Then run development checks with `make lint`, `make typecheck`, `make test`, or `make check` (runs all three).

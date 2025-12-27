@@ -8,6 +8,8 @@ This tool combines:
 to compute the receiver's GPS time-solution error (estimated minus true).
 """
 
+from __future__ import annotations
+
 import argparse
 import bisect
 import json
@@ -16,7 +18,7 @@ import struct
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import BinaryIO, TextIO, TypeAlias
+from typing import BinaryIO, TextIO
 
 # GPS time constants
 GPS_EPOCH_YEAR = 1980
@@ -50,10 +52,10 @@ DISCONTINUITY_MAX = 0.0011  # 1.1 ms
 # - Is immune to GPS week rollovers (time is monotonic)
 # - Keeps magnitudes small for good float64 precision
 # - Makes epoch matching unambiguous across week boundaries
-InternalTime: TypeAlias = float
+InternalTime = float  # type alias
 
 # Internal epoch is an integer count of seconds since GPS epoch (1980-01-06 00:00:00 GPST)
-InternalEpoch: TypeAlias = int
+InternalEpoch = int  # type alias
 
 
 @dataclass
