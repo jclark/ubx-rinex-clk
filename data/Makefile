@@ -62,11 +62,15 @@ ti: $(TI_FILES)
 %.ubx: %.jsonl
 	jq -r 'select(.tag == "UBX") | .bin' $< | xxd -r -p > $@
 
-# Extract dated UBX from full UBX using GPS time filtering
-$(M8T_UBX_FILES): m8t.ubx
+# Mark dated UBX files as secondary (don't auto-rebuild, but keep if built)
+.SECONDARY: $(M8T_UBX_FILES) $(F9T_UBX_FILES)
+
+# Extract dated UBX from full UBX - only when explicitly requested
+# Usage: make m8t.20251217.ubx
+m8t.%.ubx: m8t.ubx
 	../gpst-extract.py $(word 2,$(subst ., ,$(basename $@))) $< > $@
 
-$(F9T_UBX_FILES): f9t.ubx
+f9t.%.ubx: f9t.ubx
 	../gpst-extract.py $(word 2,$(subst ., ,$(basename $@))) $< > $@
 
 # Convert UBX to RINEX observation file
