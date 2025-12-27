@@ -93,7 +93,7 @@ python3 ubxfixclk.py --sign=pps data.ubx data.clk > data.txt
 python3 ubxfixclk.py -j --sign=clock data.ubx data.clk > data.jsonl
 ```
 
-## Development
+## Using the repository
 
 First [install Git LFS](https://github.com/git-lfs/git-lfs/wiki/Installation), then clone the repository:
 
@@ -101,6 +101,14 @@ First [install Git LFS](https://github.com/git-lfs/git-lfs/wiki/Installation), t
 git clone https://github.com/jclark/ubx-rinex-clk
 cd ubx-rinex-clk
 ```
+
+There are Makefiles that work on macOS or Linux. You can do:
+
+```bash
+make -C data ti
+```
+
+to generate the JSONL time interval files from the `.ubx` and `.clk` data.
 
 To set up a development environment on macOS or Linux:
 
@@ -120,3 +128,5 @@ make dev-deps
 ```
 
 Then run development checks with `make lint`, `make typecheck`, `make test`, or `make check` (runs all three).
+
+You can then do
