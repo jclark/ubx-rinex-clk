@@ -2,7 +2,7 @@
 This repository provides a program `ubxfixclk.py`, which allows you to estimate the errors in the PPS output of a u-blox GPS receiver.
 It requires a receiver that can output RAW measurements.
 
-The most straightforward approach to measuring PPS errors is to connect the PPS output of the GPS receiver to a time interval counter such as a [TAPR TICC](https://tapr.org/product/tapr-ticc/) and compare the timestamps to a reference. The problem with this approach is that the reference needs to have better stability over the time periods that you are measuring that the GPS. Over short-time periods (tens of seconds), an OCXO can work well. Over medium time periods, a Rubidium reference works. But over longer time periods (multiple hours and days), a Rubidium reference is not stable enough, particularly if the Rubidium reference is in a thermally unstable environment, like an air-conditioned office. A GPSDO is potentially stable enough, but the problem is that it is steered by a GPS and so inherits the errors that you are trying to measure. GPS receivers do in fact have significant errors over a longer time periods, particularly single band receivers. A Cesium reference is good enough, but new Cesium standards are extremely expensive.
+The most straightforward approach to measuring PPS errors is to connect the PPS output of the GPS receiver to a time interval counter such as a [TAPR TICC](https://tapr.org/product/tapr-ticc/) and compare the timestamps to a reference. The problem with this approach is that the reference needs to have better stability over the time periods that you are measuring than the GPS. Over short-time periods (tens of seconds), an OCXO can work well. Over medium time periods, a Rubidium reference works. But over longer time periods (multiple hours and days), a Rubidium reference is not stable enough, particularly if the Rubidium reference is in a thermally unstable environment, like an air-conditioned office. A GPSDO is potentially stable enough, but the problem is that it is steered by a GPS and so inherits the errors that you are trying to measure. GPS receivers do in fact have significant errors over longer time periods, particularly single band receivers. A Cesium reference is good enough, but new Cesium standards are extremely expensive.
 
 The key idea here is to make use of a Precise Point Positioning service such as [CSRS-PPP](https://webapp.csrs-scrs.nrcan-rncan.gc.ca/geod/tools-outils/ppp.php).  The workflow is as follows:
 
@@ -27,7 +27,7 @@ A few caveats:
 
 The data I have used to test this is in the `data` directory. The data files are quite big and so it relies on [Git LFS](https://git-lfs.com/).
 
-It is also worth mentioning that approach also provides traceability to UTC: IGS final products used in PPP provide traceability to IGS realization of GPS time, which is in turn traceable to UTC via published GPS-UTC(USNO) time differences.
+It is also worth mentioning that this approach also provides traceability to UTC: IGS final products used in PPP provide traceability to IGS realization of GPS time, which is in turn traceable to UTC via published GPS-UTC(USNO) time differences.
 
 This was developed with extensive help from AI coding assistants (Claude Code and Codex).
 
@@ -74,7 +74,7 @@ Example output:
 {"tRead":"2025-12-17T08:13:49.008Z","interval":"0.000000175500","chan":"A->B"}
 ```
 
-The default channel identifer `A->B` can be changed with the `--chan` option:
+The default channel identifier `A->B` can be changed with the `--chan` option:
 
 ```bash
 python3 ubxfixclk.py -j --chan="REF->DUT" data.ubx data.clk > data.jsonl
