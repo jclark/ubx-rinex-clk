@@ -1,27 +1,38 @@
-# ubxfixclk
 
-`ubxfixclk` allows you to estimate the accuracy of the PPS output of a UBX GPS receiver.
-It requires a UBX receiver that can output RAW measurements.
+This repository provides a program `ubxfixclk.py`, which allows you to estimate the errors in the PPS output of a u-blox GPS receiver.
+It requires a receiver that can output RAW measurements.
 
-See [ALGORITHM.md](ALGORITHM.md) for a description of how it works.
+The most straightforward approach to measuring PPS errors is to connect the PPS output of the GPS receiver to a time interval counter such as a [TAPR TICC](https://tapr.org/product/tapr-ticc/) and compare the timestamps to a reference. The problem with this approach is that the reference needs to have better stability over the time periods that you are measuring that the GPS. Over short-time periods (tens of seconds), an OCXO can work well. Over medium time periods, a Rubidium reference works. But over longer time periods (multiple hours and days), a Rubidium reference is not stable enough, particularly if the Rubidium reference is in a thermally unstable environment, like an air-conditioned office. A GPSDO is potentially stable enough, but the problem is that it is steered by a GPS and so inherits the errors that you are trying to measure. GPS receivers do in fact have significant errors over a longer time periods, particularly single band receivers. A Cesium reference is good enough, but new Cesium standards are extremely expensive.
 
-## Installation
+The key idea here is to make use of a Precise Point Positioning service such as [CSRS-PPP](https://webapp.csrs-scrs.nrcan-rncan.gc.ca/geod/tools-outils/ppp.php).  The workflow is as follows:
 
-`ubxfixclk` has no external dependencies and requires only Python 3.10 or later. Download the [`ubxfixclk.py`](ubxfixclk.py) script to use it.
-
-## Workflow
-
-1. Capture UBX packets from the UBX receiver and save as .ubx file. The packets must include the following messages
+1. Capture binary UBX packets from the u-blox receiver and save as `.ubx` file. The packets must include the following messages
    * UBX-RXM-RAWX
    * UBX-NAV-TIMEGPS
    * UBX-NAV-CLOCK
    * UBX-TIM-TP (not used currently, but useful in the future)
-2. Convert the .ubx to a .obs file using rtklib's convbin program and compress it
-3. Upload the obs.gz file to CSRS-PPP service.
-4. When the results are emailed back, extract the .clk file from the full_output.zip
-5. Run ubxfixclk with the original .ubx file and the .clk file to produce the final output.
+2. Convert the `.ubx` to a `.obs` file using rtklib's convbin program and compress it
+3. Upload the `obs.gz` file to CSRS-PPP service
+4. When the results are emailed back, extract the `.clk` file from the full_output.zip
+5. Run `ubxfixclk.py` with the original `.ubx` file and the `.clk` file to produce the final output
 
-## How it works
+See [ALGORITHM.md](ALGORITHM.md) for a description of how `ubxfixclk.py` works.
+
+A few caveats:
+
+- this is measuring errors in the time solution not in the PPS output; the PPS output adds its own errors, in particular the sawtooth or quantization error; u-blox timing receivers provide information about the quantization error in the UBX-TIM-TP message, and applications can use this to correct for the error
+- the PPP measurement process has its own instabilities, but these are short-term rather than long-term; measurements I have done suggest that PPP is better than a Rubidium reference at about 15-20 minutes; these measurements won't be good for measurements over 30 seconds or so (use a local OCXO for that)
+- so far, I have tested this only with a ZED-F9T (the L1/L2 version) and a LEA-M8T (single-band)
+
+The data I have used to test this is in the `data` directory. The data files are quite big and so it relies on [Git LFS](https://git-lfs.com/).
+
+It is also worth mentioning that approach also provides traceability to UTC: IGS final products used in PPP provide traceability to IGS realization of GPS time, which is in turn traceable to UTC via published GPS-UTC(USNO) time differences.
+
+This was developed with extensive help from AI coding assistants (Claude Code and Codex).
+
+## Installation
+
+`ubxfixclk` has no external dependencies and requires only Python 3.10 or later. Download the [`ubxfixclk.py`](ubxfixclk.py) script to use it.
 
 ## Usage
 
