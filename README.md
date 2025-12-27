@@ -22,7 +22,8 @@ A few caveats:
 
 - this is measuring errors in the time solution not in the PPS output; the PPS output adds its own errors, in particular the sawtooth or quantization error; u-blox timing receivers provide information about the quantization error in the UBX-TIM-TP message, and applications can use this to correct for the error
 - the PPP measurement process has its own instabilities, but these are short-term rather than long-term; measurements I have done suggest that PPP is better than a Rubidium reference at about 15-20 minutes; these measurements won't be good for measurements over 30 seconds or so (use a local OCXO for that)
-- so far, I have tested this only with a ZED-F9T (the L1/L2 version) and a LEA-M8T (single-band)
+- I have tested this only with a ZED-F9T (the L1/L2 version) and a LEA-M8T (single-band) receivers
+- the only PPP service I have tested this with is the CSRS-PPP service 
 
 The data I have used to test this is in the `data` directory. The data files are quite big and so it relies on [Git LFS](https://git-lfs.com/).
 
@@ -89,4 +90,3 @@ You can use the `--sign` option to flip this:
 python3 ubxfixclk.py --sign=pps data.ubx data.clk > data.txt
 python3 ubxfixclk.py -j --sign=clock data.ubx data.clk > data.jsonl
 ```
-
