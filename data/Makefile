@@ -93,6 +93,6 @@ f9t.%.ubx: f9t.ubx
 	../augment_ubx.py $< | jq -c 'del(.bin)' > $@
 
 clean:
-	rm -f *-aug.jsonl *.obs
+	-rm -f $(OBS_FILES) $(TI_FILES)
 
 .PHONY: help obs ubx ti clean $(DATES:%=%-obs) $(DATES:%=%-r) $(DATES:%=%-ur)
