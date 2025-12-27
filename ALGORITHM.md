@@ -4,7 +4,7 @@
 
 At each navigation epoch, the receiver estimates GPS time as `gpsTow`. The GPS time-solution error is how wrong this estimate is.
 
-This document uses the same sign convention as the PPP `.clk` clock offset: **positive means the receiver is ahead of true time**.
+This document uses the same sign convention as the PPP `.clk` clock offset: positive means the receiver is ahead of true time.
 
 ```
 GPS time-solution error = gpsTow - true_GPS_time
