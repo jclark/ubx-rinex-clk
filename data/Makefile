@@ -90,7 +90,7 @@ f9t.%.ubx: f9t.ubx
 
 # Create augmented JSONL files with decoded timing fields (bin field removed)
 %-aug.jsonl: %.jsonl ../augment_ubx.py
-	python3 ../augment_ubx.py $< | jq -c 'del(.bin)' > $@
+	../augment_ubx.py $< | jq -c 'del(.bin)' > $@
 
 clean:
 	rm -f *-aug.jsonl *.obs
