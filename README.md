@@ -31,6 +31,8 @@ It is also worth mentioning that approach also provides traceability to UTC: IGS
 
 This was developed with extensive help from AI coding assistants (Claude Code and Codex).
 
+If you have problems, comments, questions, please [open an issue](https://github.com/jclark/ubx-rinex-clk/issues).
+
 ## Installation
 
 `ubxfixclk` has no external dependencies and requires only Python 3.10 or later. Download the [`ubxfixclk.py`](ubxfixclk.py) script to use it.
