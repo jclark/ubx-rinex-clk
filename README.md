@@ -21,7 +21,7 @@ See [ALGORITHM.md](ALGORITHM.md) for a description of how `ubxfixclk.py` works.
 A few caveats:
 
 - this is measuring errors in the time solution not in the PPS output; the PPS output adds its own errors, in particular the sawtooth or quantization error; u-blox timing receivers provide information about the quantization error in the UBX-TIM-TP message, and applications can use this to correct for the error
-- the PPP measurement process has its own instabilities, but these are short-term rather than long-term; measurements I have done suggest that PPP is better than a Rubidium reference at about 15-20 minutes; these measurements won't be good for measurements over 30 seconds or so (use a local OCXO for that)
+- the PPP measurement process has its own instabilities, but these are short-term rather than long-term; measurements I have done suggest that PPP is better than a Rubidium reference at about 15-20 minutes; these measurements won't be reliable for time periods under 30 seconds or so (use a local OCXO for that)
 - I have tested this only with a ZED-F9T (the L1/L2 version) and a LEA-M8T (single-band) receivers
 - the only PPP service I have tested this with is the CSRS-PPP service 
 
@@ -128,5 +128,3 @@ make dev-deps
 ```
 
 Then run development checks with `make lint`, `make typecheck`, `make test`, or `make check` (runs all three).
-
-You can then do
