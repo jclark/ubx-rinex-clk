@@ -95,6 +95,13 @@ python3 ubxfixclk.py -j --sign=clock data.ubx data.clk > data.jsonl
 
 ## Development
 
+First [install Git LFS](https://github.com/git-lfs/git-lfs/wiki/Installation), then clone the repository:
+
+```bash
+git clone https://github.com/jclark/ubx-rinex-clk
+cd ubx-rinex-clk
+```
+
 To set up a development environment:
 
 1. Create a virtual environment:
