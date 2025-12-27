@@ -102,7 +102,7 @@ git clone https://github.com/jclark/ubx-rinex-clk
 cd ubx-rinex-clk
 ```
 
-To set up a development environment:
+To set up a development environment on macOS or Linux:
 
 1. Create a virtual environment:
 ```bash
